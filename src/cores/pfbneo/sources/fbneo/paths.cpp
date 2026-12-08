@@ -28,6 +28,8 @@ char szAppSamplesPath[MAX_PATH];
 char szAppBlendPath[MAX_PATH];
 char szAppEEPROMPath[MAX_PATH];
 char szAppHDDPath[MAX_PATH];
+char szAppOstPath[MAX_PATH];
+char szAppArtworkPath[MAX_PATH];
 
 void BurnPathsInit(c2d::C2DIo *io) {
     printf("BurnPathsInit: dataPath = %s\n", io->getDataPath().c_str());
@@ -61,6 +63,12 @@ void BurnPathsInit(c2d::C2DIo *io) {
     snprintf(szAppHDDPath, MAX_PATH - 1, "%s%s/", szAppHomePath, "hdd");
     io->create(szAppHDDPath);
     //printf("szAppHDDPath: %s\n", szAppHDDPath);
+
+    snprintf(szAppOstPath, MAX_PATH - 1, "%s%s/", szAppHomePath, "ost");
+    io->create(szAppOstPath);
+
+    snprintf(szAppArtworkPath, MAX_PATH - 1, "%s%s/", szAppHomePath, "artwork");
+    io->create(szAppArtworkPath);
 
     snprintf(szAppEEPROMPath, MAX_PATH - 1, "%s%s/", szAppHomePath, "eeproms");
     io->create(szAppEEPROMPath);
