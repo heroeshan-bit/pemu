@@ -213,7 +213,7 @@ static struct BurnDIPInfo CaptavenDIPList[]=
 	{0x02, 0x01, 0x80, 0x80, "Off"			},
 	{0x02, 0x01, 0x80, 0x00, "On"			},
 
-	{0   , 0xfe, 0   ,    2, "Speed Hacks"		},
+	{0   , 0xfd, 0   ,    2, "Speed Hacks"		},
 	{0x03, 0x01, 0x01, 0x00, "Off"			},
 	{0x03, 0x01, 0x01, 0x01, "On"			},
 };
@@ -257,16 +257,17 @@ STDINPUTINFO(Fghthist)
 
 static struct BurnDIPInfo FghthistDIPList[]=
 {
-	{0x1a, 0xff, 0xff, 0xef, NULL				},
-	{0x1b, 0xff, 0xff, 0x00, NULL				},
+	DIP_OFFSET(0x1a)
+	{0x00, 0xff, 0xff, 0xef, NULL				},
+	{0x01, 0xff, 0xff, 0x00, NULL				},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"			},
-	{0x1a, 0x01, 0x08, 0x08, "Off"				},
-	{0x1a, 0x01, 0x08, 0x00, "On"				},
+	{0x00, 0x01, 0x08, 0x08, "Off"				},
+	{0x00, 0x01, 0x08, 0x00, "On"				},
 
-	{0   , 0xfe, 0   ,    2, "Speed Hacks"			},
-	{0x1b, 0x01, 0x01, 0x00, "Off"				},
-	{0x1b, 0x01, 0x01, 0x01, "On"				},
+	{0   , 0xfd, 0   ,    2, "Speed Hacks"			},
+	{0x01, 0x01, 0x01, 0x00, "Off"				},
+	{0x01, 0x01, 0x01, 0x01, "On"				},
 };
 
 STDDIPINFO(Fghthist)
@@ -316,11 +317,11 @@ static struct BurnDIPInfo NslasherDIPList[]=
 	{0x00, 0xff, 0xff, 0x08, NULL			},
 	{0x01, 0xff, 0xff, 0x00, NULL			},
 
-	{0   , 0xfe, 0   ,    2, "Service Mode "	},
+	{0   , 0xfe, 0   ,    2, "Service Mode"	},
 	{0x00, 0x01, 0x08, 0x08, "Off"			},
 	{0x00, 0x01, 0x08, 0x00, "On"			},
 
-	{0   , 0xfe, 0   ,    2, "Speed Hacks"			},
+	{0   , 0xfd, 0   ,    2, "Speed Hacks"			},
 	{0x01, 0x01, 0x01, 0x00, "Off"				},
 	{0x01, 0x01, 0x01, 0x01, "On"				},
 };
@@ -365,12 +366,13 @@ STDINPUTINFO(Tattass)
 
 static struct BurnDIPInfo TattassDIPList[]=
 {
-	{0x1b, 0xff, 0xff, 0x00, NULL			},
-	{0x1c, 0xff, 0xff, 0x00, NULL			},
+	DIP_OFFSET(0x1b)
+	{0x00, 0xff, 0xff, 0x00, NULL			},
+	{0x01, 0xff, 0xff, 0x00, NULL			},
 
-	{0   , 0xfe, 0   ,    2, "Speed Hacks"			},
-	{0x1c, 0x01, 0x01, 0x00, "Off"				},
-	{0x1c, 0x01, 0x01, 0x01, "On"				},
+	{0   , 0xfd, 0   ,    2, "Speed Hacks"			},
+	{0x01, 0x01, 0x01, 0x00, "Off"				},
+	{0x01, 0x01, 0x01, 0x01, "On"				},
 };
 
 STDDIPINFO(Tattass)
@@ -403,29 +405,30 @@ STDINPUTINFO(Dragngun)
 
 static struct BurnDIPInfo DragngunDIPList[]=
 {
-	{0x0e, 0xff, 0xff, 0xfe, NULL			},
-	{0x0f, 0xff, 0xff, 0x00, NULL			},
-	{0x10, 0xff, 0xff, 0x04, NULL			},
+	DIP_OFFSET(0x0e)
+	{0x00, 0xff, 0xff, 0xfe, NULL			},
+	{0x01, 0xff, 0xff, 0x00, NULL			},
+	{0x02, 0xff, 0xff, 0x04, NULL			},
 
 	{0   , 0xfe, 0   ,    2, "Reset"		},
-	{0x0e, 0x01, 0x01, 0x00, "Off"			},
-	{0x0e, 0x01, 0x01, 0x01, "On"			},
+	{0x00, 0x01, 0x01, 0x00, "Off"			},
+	{0x00, 0x01, 0x01, 0x01, "On"			},
 
 	{0   , 0xfe, 0   ,    2, "Stage Select"		},
-	{0x0e, 0x01, 0x40, 0x40, "Off"			},
-	{0x0e, 0x01, 0x40, 0x00, "On"			},
+	{0x00, 0x01, 0x40, 0x40, "Off"			},
+	{0x00, 0x01, 0x40, 0x00, "On"			},
 
 	{0   , 0xfe, 0   ,    2, "Debug Mode"		},
-	{0x0e, 0x01, 0x80, 0x80, "Off"			},
-	{0x0e, 0x01, 0x80, 0x00, "On"			},
+	{0x00, 0x01, 0x80, 0x80, "Off"			},
+	{0x00, 0x01, 0x80, 0x00, "On"			},
 
-	{0   , 0xfe, 0   ,    2, "Speed Hacks"			},
-	{0x0f, 0x01, 0x01, 0x00, "Off"				},
-	{0x0f, 0x01, 0x01, 0x01, "On"				},
+	{0   , 0xfd, 0   ,    2, "Speed Hacks"			},
+	{0x01, 0x01, 0x01, 0x00, "Off"				},
+	{0x01, 0x01, 0x01, 0x01, "On"				},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"		},
-	{0x10, 0x01, 0x04, 0x04, "Off"			},
-	{0x10, 0x01, 0x04, 0x00, "On"			},
+	{0x02, 0x01, 0x04, 0x04, "Off"			},
+	{0x02, 0x01, 0x04, 0x00, "On"			},
 };
 
 STDDIPINFO(Dragngun)
@@ -696,9 +699,9 @@ static inline void palette_write(UINT32 offs) // for captaven, only game to not 
 
 	UINT32 *p = (UINT32*)DrvPalBuf;
 
-	UINT8 r = (p[offs] >>  0) & 0xff;
-	UINT8 g = (p[offs] >>  8) & 0xff;
-	UINT8 b = (p[offs] >> 16) & 0xff;
+	UINT8 r = (BURN_ENDIAN_SWAP_INT32(p[offs]) >>  0) & 0xff;
+	UINT8 g = (BURN_ENDIAN_SWAP_INT32(p[offs]) >>  8) & 0xff;
+	UINT8 b = (BURN_ENDIAN_SWAP_INT32(p[offs]) >> 16) & 0xff;
 
 	DrvPalette[offs] = BurnHighCol(r,g,b,0);
 }
@@ -719,7 +722,7 @@ static void captaven_write_long(UINT32 address, UINT32 data)
 
 	if (address >= 0x130000 && address <= 0x131fff) {
 		UINT32 *p = (UINT32*)DrvPalBuf;
-		p[(address & 0x1fff) / 4] = data;
+		p[(address & 0x1fff) / 4] = BURN_ENDIAN_SWAP_INT32(data);
 		palette_write(address);
 	}
 
@@ -789,7 +792,7 @@ static UINT32 captaven_read_long(UINT32 address)
 //	bprintf (0, _T("RW: %5.5x\n"), address);
 	if (address >= 0x130000 && address <= 0x131fff) {
 		UINT32 *p = (UINT32*)DrvPalBuf;
-		return p[(address & 0x1fff) / 4];
+		return BURN_ENDIAN_SWAP_INT32(p[(address & 0x1fff) / 4]);
 	}
 
 	if (address >= 0x128000 && address <= 0x12ffff) {
@@ -1230,7 +1233,7 @@ static UINT32 lockload_read_long(UINT32 address)
 static void dragngun_write_byte(UINT32 address, UINT8 data)
 {
 	if (address >= 0x1000000 && address <= 0x1001000) {
-		*((UINT32*)(DrvDVIRAM0 + ((address & 0xfff) ^ 3))) = data;
+		*((UINT32*)(DrvDVIRAM0 + ((address & 0xfff) ^ 3))) = BURN_ENDIAN_SWAP_INT32((UINT32)data);
 		return;
 	}
 
@@ -1256,7 +1259,7 @@ static void dragngun_write_long(UINT32 address, UINT32 data)
 	Write16Long(deco16_pf_rowscroll[3],		0x1e4000, 0x1e5fff) // 16-bit
 
 	if (address >= 0x1000000 && address <= 0x1001000) {
-		*((UINT32*)(DrvDVIRAM0 + ((address & 0xfff) / 4))) = data;
+		*((UINT32*)(DrvDVIRAM0 + ((address & 0xfff) / 4))) = BURN_ENDIAN_SWAP_INT32(data);
 		return;
 	}
 
@@ -1377,7 +1380,7 @@ static UINT32 dragngun_read_long(UINT32 address)
 	Read16Long(deco16_pf_rowscroll[3],		0x1e4000, 0x1e5fff) // 16-bit
 
 	if (address >= 0x1000008 && address <= 0x1001000) {
-		return *((UINT32*)(DrvDVIRAM0 + (address & 0xfff)));
+		return BURN_ENDIAN_SWAP_INT32(*((UINT32*)(DrvDVIRAM0 + (address & 0xfff))));
 	}
 
 	switch (address & ~3)
@@ -2303,9 +2306,9 @@ static INT32 DragngunCommonInit(INT32 has_z80, UINT32 speedhack)
 
 	{	// disable service mode lockout (what is this??)
 		if (DrvARMROM[0] == 0x5f) { // japan
-			*((UINT32*)(DrvARMROM + 0x1a1b4)) = 0xe1a00000;
+			*((UINT32*)(DrvARMROM + 0x1a1b4)) = BURN_ENDIAN_SWAP_INT32(0xe1a00000);
 		} else {
-			*((UINT32*)(DrvARMROM + 0x1b32c)) = 0xe1a00000;
+			*((UINT32*)(DrvARMROM + 0x1b32c)) = BURN_ENDIAN_SWAP_INT32(0xe1a00000);
 		}
 	}
 
@@ -2375,13 +2378,13 @@ static void DrvPaletteUpdate()
 	UINT32 *p = (UINT32*)DrvPalBuf;
 	UINT32 *s = (UINT32*)DrvAceRAM;
 
-	UINT8 fadeptr = s[0x20] & 0xff;
-	UINT8 fadeptg = s[0x21] & 0xff;
-	UINT8 fadeptb = s[0x22] & 0xff;
-	UINT8 fadepsr = s[0x23] & 0xff;
-	UINT8 fadepsg = s[0x24] & 0xff;
-	UINT8 fadepsb = s[0x25] & 0xff;
-	UINT16 mode = s[0x26] & 0xffff;
+	UINT8 fadeptr = BURN_ENDIAN_SWAP_INT32(s[0x20]) & 0xff;
+	UINT8 fadeptg = BURN_ENDIAN_SWAP_INT32(s[0x21]) & 0xff;
+	UINT8 fadeptb = BURN_ENDIAN_SWAP_INT32(s[0x22]) & 0xff;
+	UINT8 fadepsr = BURN_ENDIAN_SWAP_INT32(s[0x23]) & 0xff;
+	UINT8 fadepsg = BURN_ENDIAN_SWAP_INT32(s[0x24]) & 0xff;
+	UINT8 fadepsb = BURN_ENDIAN_SWAP_INT32(s[0x25]) & 0xff;
+	UINT16 mode = BURN_ENDIAN_SWAP_INT32(s[0x26]) & 0xffff;
 
 	for (INT32 i = 0; i < 0x2000/4; i++)
 	{
@@ -3917,7 +3920,7 @@ static INT32 CaptavenInit()
 
 struct BurnDriver BurnDrvCaptaven = {
 	"captaven", NULL, NULL, NULL, "1991",
-	"Captain America and The Avengers (Asia Rev 1.4)\0", NULL, "Data East Corporation", "DECO 32",
+	"Captain America and The Avengers (Asia Version 1.4)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_HISCORE_SUPPORTED, 4, HARDWARE_PREFIX_DATAEAST, GBF_SCRFIGHT, 0,
 	NULL, captavenRomInfo, captavenRomName, NULL, NULL, NULL, NULL, CaptavenInputInfo, CaptavenDIPInfo,
@@ -3967,7 +3970,7 @@ STD_ROM_FN(captavena)
 
 struct BurnDriver BurnDrvCaptavena = {
 	"captavena", "captaven", NULL, NULL, "1991",
-	"Captain America and The Avengers (Asia Rev 1.0)\0", NULL, "Data East Corporation", "DECO 32",
+	"Captain America and The Avengers (Asia Version 1.0)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_PREFIX_DATAEAST, GBF_SCRFIGHT, 0,
 	NULL, captavenaRomInfo, captavenaRomName, NULL, NULL, NULL, NULL, CaptavenInputInfo, CaptavenDIPInfo,
@@ -4018,7 +4021,7 @@ STD_ROM_FN(captavene)
 
 struct BurnDriver BurnDrvCaptavene = {
 	"captavene", "captaven", NULL, NULL, "1991",
-	"Captain America and The Avengers (UK Rev 1.4)\0", NULL, "Data East Corporation", "DECO 32",
+	"Captain America and The Avengers (UK Version 1.4)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_PREFIX_DATAEAST, GBF_SCRFIGHT, 0,
 	NULL, captaveneRomInfo, captaveneRomName, NULL, NULL, NULL, NULL, CaptavenInputInfo, CaptavenDIPInfo,
@@ -4068,7 +4071,7 @@ STD_ROM_FN(captavenu)
 
 struct BurnDriver BurnDrvCaptavenu = {
 	"captavenu", "captaven", NULL, NULL, "1991",
-	"Captain America and The Avengers (US Rev 1.9)\0", NULL, "Data East Corporation", "DECO 32",
+	"Captain America and The Avengers (US Version 1.9)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_PREFIX_DATAEAST, GBF_SCRFIGHT, 0,
 	NULL, captavenuRomInfo, captavenuRomName, NULL, NULL, NULL, NULL, CaptavenInputInfo, CaptavenDIPInfo,
@@ -4118,7 +4121,7 @@ STD_ROM_FN(captavenuu)
 
 struct BurnDriver BurnDrvCaptavenuu = {
 	"captavenuu", "captaven", NULL, NULL, "1991",
-	"Captain America and The Avengers (US Rev 1.6)\0", NULL, "Data East Corporation", "DECO 32",
+	"Captain America and The Avengers (US Version 1.6)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_PREFIX_DATAEAST, GBF_SCRFIGHT, 0,
 	NULL, captavenuuRomInfo, captavenuuRomName, NULL, NULL, NULL, NULL, CaptavenInputInfo, CaptavenDIPInfo,
@@ -4168,7 +4171,7 @@ STD_ROM_FN(captavenua)
 
 struct BurnDriver BurnDrvCaptavenua = {
 	"captavenua", "captaven", NULL, NULL, "1991",
-	"Captain America and The Avengers (US Rev 1.4)\0", NULL, "Data East Corporation", "DECO 32",
+	"Captain America and The Avengers (US Version 1.4)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_PREFIX_DATAEAST, GBF_SCRFIGHT, 0,
 	NULL, captavenuaRomInfo, captavenuaRomName, NULL, NULL, NULL, NULL, CaptavenInputInfo, CaptavenDIPInfo,
@@ -4218,7 +4221,7 @@ STD_ROM_FN(captavenj)
 
 struct BurnDriver BurnDrvCaptavenj = {
 	"captavenj", "captaven", NULL, NULL, "1991",
-	"Captain America and The Avengers (Japan Rev 0.2)\0", NULL, "Data East Corporation", "DECO 32",
+	"Captain America and The Avengers (Japan Version 0.2)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_PREFIX_DATAEAST, GBF_SCRFIGHT, 0,
 	NULL, captavenjRomInfo, captavenjRomName, NULL, NULL, NULL, NULL, CaptavenInputInfo, CaptavenDIPInfo,
@@ -4264,7 +4267,7 @@ static INT32 FghthistInit()
 
 struct BurnDriver BurnDrvFghthist = {
 	"fghthist", NULL, NULL, NULL, "1993",
-	"Fighter's History (World ver 43-09, DE-0395-1 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Fighter's History (World Version 43-09, DE-0395-1 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_HISCORE_SUPPORTED, 2, HARDWARE_PREFIX_DATAEAST, GBF_VSFIGHT, 0,
 	NULL, fghthistRomInfo, fghthistRomName, NULL, NULL, NULL, NULL, FghthistInputInfo, FghthistDIPInfo,
@@ -4310,7 +4313,7 @@ static INT32 FghthistaInit()
 
 struct BurnDriver BurnDrvFghthista = {
 	"fghthista", "fghthist", NULL, NULL, "1993",
-	"Fighter's History (World ver 43-07, DE-0380-2 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Fighter's History (World Version 43-07, DE-0380-2 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_PREFIX_DATAEAST, GBF_VSFIGHT, 0,
 	NULL, fghthistaRomInfo, fghthistaRomName, NULL, NULL, NULL, NULL, FghthistInputInfo, FghthistDIPInfo,
@@ -4356,7 +4359,7 @@ static INT32 FghthistbInit()
 
 struct BurnDriver BurnDrvFghthistb = {
 	"fghthistb", "fghthist", NULL, NULL, "1993",
-	"Fighter's History (World ver 43-05, DE-0380-2 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Fighter's History (World Version 43-05, DE-0380-2 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_PREFIX_DATAEAST, GBF_VSFIGHT, 0,
 	NULL, fghthistbRomInfo, fghthistbRomName, NULL, NULL, NULL, NULL, FghthistInputInfo, FghthistDIPInfo,
@@ -4402,7 +4405,7 @@ static INT32 FghthistuInit()
 
 struct BurnDriver BurnDrvFghthistu = {
 	"fghthistu", "fghthist", NULL, NULL, "1993",
-	"Fighter's History (US ver 42-09, DE-0396-0 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Fighter's History (US Version 42-09, DE-0396-0 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_PREFIX_DATAEAST, GBF_VSFIGHT, 0,
 	NULL, fghthistuRomInfo, fghthistuRomName, NULL, NULL, NULL, NULL, FghthistInputInfo, FghthistDIPInfo,
@@ -4448,7 +4451,7 @@ static INT32 FghthistuaInit()
 
 struct BurnDriver BurnDrvFghthistua = {
 	"fghthistua", "fghthist", NULL, NULL, "1993",
-	"Fighter's History (US ver 42-06, DE-0395-1 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Fighter's History (US Version 42-06, DE-0395-1 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_PREFIX_DATAEAST, GBF_VSFIGHT, 0,
 	NULL, fghthistuaRomInfo, fghthistuaRomName, NULL, NULL, NULL, NULL, FghthistInputInfo, FghthistDIPInfo,
@@ -4494,7 +4497,7 @@ static INT32 FghthistubInit()
 
 struct BurnDriver BurnDrvFghthistub = {
 	"fghthistub", "fghthist", NULL, NULL, "1993",
-	"Fighter's History (US ver 42-05, DE-0395-1 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Fighter's History (US Version 42-05, DE-0395-1 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_PREFIX_DATAEAST, GBF_VSFIGHT, 0,
 	NULL, fghthistubRomInfo, fghthistubRomName, NULL, NULL, NULL, NULL, FghthistInputInfo, FghthistDIPInfo,
@@ -4540,7 +4543,7 @@ static INT32 FghthistucInit()
 
 struct BurnDriver BurnDrvFghthistuc = {
 	"fghthistuc", "fghthist", NULL, NULL, "1993",
-	"Fighter's History (US ver 42-03, DE-0380-2 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Fighter's History (US Version 42-03, DE-0380-2 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_PREFIX_DATAEAST, GBF_VSFIGHT, 0,
 	NULL, fghthistucRomInfo, fghthistucRomName, NULL, NULL, NULL, NULL, FghthistInputInfo, FghthistDIPInfo,
@@ -4581,7 +4584,7 @@ STD_ROM_FN(fghthistj)
 
 struct BurnDriver BurnDrvFghthistj = {
 	"fghthistj", "fghthist", NULL, NULL, "1993",
-	"Fighter's History (Japan ver 41-07, DE-0395-1 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Fighter's History (Japan Version 41-07, DE-0395-1 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_PREFIX_DATAEAST, GBF_VSFIGHT, 0,
 	NULL, fghthistjRomInfo, fghthistjRomName, NULL, NULL, NULL, NULL, FghthistInputInfo, FghthistDIPInfo,
@@ -4627,7 +4630,7 @@ static INT32 FghthistjaInit()
 
 struct BurnDriver BurnDrvFghthistja = {
 	"fghthistja", "fghthist", NULL, NULL, "1993",
-	"Fighter's History (Japan ver 41-05, DE-0380-2 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Fighter's History (Japan Version 41-05, DE-0380-2 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_PREFIX_DATAEAST, GBF_VSFIGHT, 0,
 	NULL, fghthistjaRomInfo, fghthistjaRomName, NULL, NULL, NULL, NULL, FghthistInputInfo, FghthistDIPInfo,
@@ -4673,7 +4676,7 @@ static INT32 FghthistjbInit()
 
 struct BurnDriver BurnDrvFghthistjb = {
 	"fghthistjb", "fghthist", NULL, NULL, "1993",
-	"Fighter's History (Japan ver 41-04, DE-0380-1 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Fighter's History (Japan Version 41-04, DE-0380-1 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_PREFIX_DATAEAST, GBF_VSFIGHT, 0,
 	NULL, fghthistjbRomInfo, fghthistjbRomName, NULL, NULL, NULL, NULL, FghthistInputInfo, FghthistDIPInfo,
@@ -4725,7 +4728,7 @@ static INT32 NslasherInit()
 
 struct BurnDriver BurnDrvNslasher = {
 	"nslasher", NULL, NULL, NULL, "1994",
-	"Night Slashers (Korea Rev 1.3, DE-0397-0 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Night Slashers (Korea Ver. 1.3, DE-0397-0 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_HISCORE_SUPPORTED, 3, HARDWARE_PREFIX_DATAEAST, GBF_SCRFIGHT, 0,
 	NULL, nslasherRomInfo, nslasherRomName, NULL, NULL, NULL, NULL, NslasherInputInfo, NslasherDIPInfo,
@@ -4778,7 +4781,7 @@ static INT32 NslasherjInit()
 
 struct BurnDriver BurnDrvNslasherj = {
 	"nslasherj", "nslasher", NULL, NULL, "1994",
-	"Night Slashers (Japan Rev 1.2, DE-0397-0 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Night Slashers (Japan Ver. 1.2, DE-0397-0 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 3, HARDWARE_PREFIX_DATAEAST, GBF_SCRFIGHT, 0,
 	NULL, nslasherjRomInfo, nslasherjRomName, NULL, NULL, NULL, NULL, NslasherInputInfo, NslasherDIPInfo,
@@ -4825,7 +4828,7 @@ STD_ROM_FN(nslashers)
 
 struct BurnDriver BurnDrvNslashers = {
 	"nslashers", "nslasher", NULL, NULL, "1994",
-	"Night Slashers (Over Sea Rev 1.2, DE-0397-0 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Night Slashers (World Ver. 1.2, DE-0397-0 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 3, HARDWARE_PREFIX_DATAEAST, GBF_SCRFIGHT, 0,
 	NULL, nslashersRomInfo, nslashersRomName, NULL, NULL, NULL, NULL, NslasherInputInfo, NslasherDIPInfo,
@@ -4877,7 +4880,7 @@ static INT32 NslasheruInit()
 
 struct BurnDriver BurnDrvNslasheru = {
 	"nslasheru", "nslasher", NULL, NULL, "1994",
-	"Night Slashers (US Rev 1.2, DE-0395-1 PCB)\0", NULL, "Data East Corporation", "DECO 32",
+	"Night Slashers (US Ver. 1.2, DE-0395-1 PCB)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 3, HARDWARE_PREFIX_DATAEAST, GBF_SCRFIGHT, 0,
 	NULL, nslasheruRomInfo, nslasheruRomName, NULL, NULL, NULL, NULL, NslasherInputInfo, NslasherDIPInfo,
@@ -5189,6 +5192,8 @@ static struct BurnRomInfo dragngunRomDesc[] = {
 	{ "mar-08.n21",		0x080000, 0xb9281dfd, 9 | BRF_SND },           // 38 MSM6295 #1 Samples
 
 	{ "mar-07.n19",		0x080000, 0x40287d62, 10 | BRF_SND },          // 39 MSM6295 #2 Samples
+
+	{ "dvi_decrypt.bin",	0x000400, 0x2d049a30, 0 | BRF_OPT },           // 40 DVI video rom decryption tables (reconstructed, not emulated)
 };
 
 STD_ROM_PICK(dragngun)
@@ -5203,8 +5208,8 @@ static INT32 DragngunInit()
 }
 
 struct BurnDriver BurnDrvDragngun = {
-	"dragngun", NULL, NULL, NULL, "1993",
-	"Dragon Gun (US)\0", NULL, "Data East Corporation", "DECO 32",
+	"dragngun", NULL, NULL, NULL, "1992",
+	"Dragon Gun (US, LTEST-02 Version 0.00, 1992-12-08)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_HISCORE_SUPPORTED, 2, HARDWARE_PREFIX_DATAEAST, GBF_SHOOT, 0,
 	NULL, dragngunRomInfo, dragngunRomName, NULL, NULL, NULL, NULL, DragngunInputInfo, DragngunDIPInfo,
@@ -5265,14 +5270,16 @@ static struct BurnRomInfo dragngunjRomDesc[] = {
 	{ "mar-08.n21",		0x080000, 0xb9281dfd, 9 | BRF_SND },           // 38 MSM6295 #1 Samples
 
 	{ "mar-07.n19",		0x080000, 0x40287d62, 10 | BRF_SND },          // 39 MSM6295 #2 Samples
+
+	{ "dvi_decrypt.bin",	0x000400, 0x2d049a30, 0 | BRF_OPT },           // 40 DVI video rom decryption tables (reconstructed, not emulated)
 };
 
 STD_ROM_PICK(dragngunj)
 STD_ROM_FN(dragngunj)
 
 struct BurnDriver BurnDrvDragngunj = {
-	"dragngunj", "dragngun", NULL, NULL, "1993",
-	"Dragon Gun (Japan)\0", NULL, "Data East Corporation", "DECO 32",
+	"dragngunj", "dragngun", NULL, NULL, "1992",
+	"Dragon Gun (Japan, Master Version 0.00, 1992-11-24)\0", NULL, "Data East Corporation", "DECO 32",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_PREFIX_DATAEAST, GBF_SHOOT, 0,
 	NULL, dragngunjRomInfo, dragngunjRomName, NULL, NULL, NULL, NULL, DragngunInputInfo, DragngunDIPInfo,

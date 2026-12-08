@@ -1,5 +1,24 @@
 // Burner Zip module
 #include "burner.h"
+#include "burn_hdd.h"
+
+// same search as BurnHDDOpen(): <hdd path><romset>/ then <hdd path><parent>/
+static bool BzipHDDPresent()
+{
+	// every disk that isn't optional
+	for (INT32 i = 0; i < 0x100; i++) {
+		char* szName = NULL;
+		struct BurnHDDInfo hdi;
+		memset(&hdi, 0, sizeof(hdi));
+		if (BurnDrvGetHDDInfo(&hdi, i) || BurnDrvGetHDDName(&szName, i, 0) || szName == NULL) break;
+		if (hdi.nFlags & BRF_OPT) continue;
+
+		TCHAR szPath[MAX_PATH];
+		if (BurnHDDGetPath(i, _T(".chd"), szPath) && BurnHDDGetPath(i, _T(".img"), szPath)) return false;
+	}
+
+	return true;
+}
 
 int nBzipError = 0;                                                             // non-zero if there is a problem with the opened romset
 
@@ -329,6 +348,7 @@ static int __cdecl BzipBurnLoadRom(unsigned char* Dest, int* pnWrote, int i)
 	struct BurnRomInfo ri;
 	int   nWantZip = 0;
 	TCHAR szText[128];
+	const size_t nTextSize = sizeof(szText) / sizeof(szText[0]);	// guard against buffer overflow with long rom names
 	char* pszRomName = NULL;
 	int   nRet = 0;
 
@@ -351,25 +371,27 @@ static int __cdecl BzipBurnLoadRom(unsigned char* Dest, int* pnWrote, int i)
 	{
 		if (ri.nType & BRF_BIOS)
 		{
-			_stprintf(szText + _tcslen(szText), _T(" %s"), _T("BIOS "));
+			_sntprintf(szText + _tcslen(szText), nTextSize - _tcslen(szText) - 1, _T(" %s"), _T("BIOS "));
 		}
 		if (ri.nType & BRF_PRG)
 		{
-			_stprintf(szText + _tcslen(szText), _T(" %s"), _T("program "));
+			_sntprintf(szText + _tcslen(szText), nTextSize - _tcslen(szText) - 1, _T(" %s"), _T("program "));
 		}
 		if (ri.nType & BRF_GRA)
 		{
-			_stprintf(szText + _tcslen(szText), _T(" %s"), _T("graphics "));
+			_sntprintf(szText + _tcslen(szText), nTextSize - _tcslen(szText) - 1, _T(" %s"), _T("graphics "));
 		}
 		if (ri.nType & BRF_SND)
 		{
-			_stprintf(szText + _tcslen(szText), _T(" %s"), _T("sound "));
+			_sntprintf(szText + _tcslen(szText), nTextSize - _tcslen(szText) - 1, _T(" %s"), _T("sound "));
 		}
-		_stprintf(szText + _tcslen(szText), _T("(%hs)..."), pszRomName);
+		_sntprintf(szText + _tcslen(szText), nTextSize - _tcslen(szText) - 1, _T("(%hs)..."), pszRomName);
+		szText[nTextSize - 1] = _T('\0');
 	}
 	else
 	{
-		_stprintf(szText + _tcslen(szText), _T(" %hs..."), pszRomName);
+		_sntprintf(szText + _tcslen(szText), nTextSize - _tcslen(szText) - 1, _T(" %hs..."), pszRomName);
+		szText[nTextSize - 1] = _T('\0');
 	}
 	ProgressUpdateBurner(ri.nLen ? 1.0 / ((double)nTotalSize / ri.nLen) : 0, szText, 0);
 
@@ -708,72 +730,18 @@ int BzipOpen(bool bootApp)
 			BzipText.Add(_T("Data is BAD.\n"));
 		}
 
-		// check for hard drive images (assumed max one per game)
-		char* szHDDNameTmp = NULL;
-		BurnDrvGetHDDName(&szHDDNameTmp, 0, 0);
+		if (!BzipHDDPresent()) {
+			BzipText.Add(_T("HDD image is missing!.\n"));
 
-		if (szHDDNameTmp)
-		{
-			char* szHddFolderName = NULL;
-
-			if (BurnDrvGetTextA(DRV_PARENT))
-			{
-				szHddFolderName = BurnDrvGetTextA(DRV_PARENT);
-			}
-			else
-			{
-				szHddFolderName = BurnDrvGetTextA(DRV_NAME);
-			}
-
-			char szHDDPath[MAX_PATH];
-			sprintf(szHDDPath, "%s%s/%s", _TtoA(szAppHDDPath), szHddFolderName, szHDDNameTmp);
-
-			FILE* test = fopen(szHDDPath, "rb");
-			if (test)
-			{
-				fclose(test);
-			}
-			else
-			{
-				BzipText.Add(_T("HDD image is missing!.\n"));
-
-				nBzipError = 1;
-			}
+			nBzipError = 1;
 		}
 
 		BurnExtLoadRom = BzipBurnLoadRom;                                                                         // Okay to call our function to load each rom
 	}
 	else
 	{
-		// check for hard drive images (assumed max one per game)
-		char* szHDDNameTmp = NULL;
-		BurnDrvGetHDDName(&szHDDNameTmp, 0, 0);
-
-		if (szHDDNameTmp)
-		{
-			char* szHddFolderName = NULL;
-
-			if (BurnDrvGetTextA(DRV_PARENT))
-			{
-				szHddFolderName = BurnDrvGetTextA(DRV_PARENT);
-			}
-			else
-			{
-				szHddFolderName = BurnDrvGetTextA(DRV_NAME);
-			}
-
-			char szHDDPath[MAX_PATH];
-			sprintf(szHDDPath, "%s%s/%s", _TtoA(szAppHDDPath), szHddFolderName, szHDDNameTmp);
-
-			FILE* test = fopen(szHDDPath, "rb");
-			if (test)
-			{
-				fclose(test);
-			}
-			else
-			{
-				return 1;
-			}
+		if (!BzipHDDPresent()) {
+			return 1;
 		}
 
 		return CheckRomsBoot();

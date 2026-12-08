@@ -175,12 +175,22 @@ set(CPU_DIRS
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/t11
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/tms57002
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/xa
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/ccpu
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/h8
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/i960
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/mb86233
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/mb86235
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/rv32
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/sharc
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/tms32025
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/z8000
 )
 file(GLOB_RECURSE SRC_CPU
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/*.cpp
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/m68k/m68kcpu.c
 )
 list(REMOVE_ITEM SRC_CPU
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/c68000_intf.cpp
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/tms34010_intf.cpp
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/tms34010/tms34010_newdasm.cpp
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/tms34010/tms34010_dasm.cpp
@@ -271,6 +281,17 @@ file(GLOB SRC_CHD
 )
 
 ##############
+# artwork (spng/plutosvg) - FBNeo 2026-12+ (burn_artwork.cpp)
+##############
+set(ART_DIRS
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/dep/libs/libspng
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/dep/libs/plutosvg
+)
+file(GLOB SRC_ART
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/dep/libs/libspng/spng.c
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/dep/libs/plutosvg/plutosvg_all.c
+)
+##############
 # pfbneo
 ##############
 set(PFBA_DIRS sources sources/fbneo)
@@ -286,6 +307,7 @@ set(INC ${PFBA_DIRS}
         ${CPU_DIRS}
         ${INTF_DIRS}
         ${CHD_DIRS}
+        ${ART_DIRS}
         ${CMAKE_CURRENT_BINARY_DIR}/deps
 )
 
@@ -388,7 +410,7 @@ elseif (PLATFORM_ANDROID)
 endif (PLATFORM_VITA)
 
 # source files
-set(SRC ${SRC_PFBA} ${SRC_CPU} ${SRC_DRV} ${SRC_BURN} ${SRC_BURNER} ${SRC_INTF} ${SRC_7Z} ${SRC_CHD})
+set(SRC ${SRC_PFBA} ${SRC_CPU} ${SRC_DRV} ${SRC_BURN} ${SRC_BURNER} ${SRC_INTF} ${SRC_7Z} ${SRC_CHD} ${SRC_ART})
 
 #####################
 # pfbneo executable

@@ -42,11 +42,7 @@ static INT32 is_type_d;
 static INT32 DriverClock; // selected cpu clockrate
 static INT32 nPrevBurnCPUSpeedAdjust;
 static UINT8 nPrevCPUTenth;
-static INT32 speedhack_burn; // 10us at the selected CPU clock
-static INT32 speedhack_mapped;
-static INT32 nPrevBlitterDipB;
-static INT32 nPrevBlitterDipC;
-static INT32 nPrevBlitterBurnCycles;
+static INT32 speedhack_burn; // 10ms @ cpu clock, calculated in DrvFrame
 
 static struct BurnInputInfo Cv1kInputList[] = {
 	{"P1 Coin",			BIT_DIGITAL,	DrvJoy1 + 2,	"p1 coin"	},
@@ -83,67 +79,75 @@ static struct BurnInputInfo Cv1kInputList[] = {
 
 STDINPUTINFO(Cv1k)
 
+// shown only when "Blitter Timing" is "Antiquity"
+#define BLITTER_DELAY_DIP(val, name) \
+	{0x02, 0x02, 0x1f, val , name				}, \
+	{0x02, 0x00, 0x20, 0x20, NULL				},
+
 static struct BurnDIPInfo DefaultDIPList[]=
 {
-	{0   , 0xfe, 0   ,    2, "Thread Blitter"	},
+	{0   , 0xfd, 0   ,    2, "Thread Blitter"	},
 	{0x01, 0x01, 0x01, 0x00, "Off"				},
 	{0x01, 0x01, 0x01, 0x01, "On"				},
 
-	{0   , 0xfe, 0   ,    2, "Speed Hacks"		},
-	{0x01, 0x01, 0x02, 0x00, "Off"				},
-	{0x01, 0x01, 0x02, 0x02, "On"				},
+	// only with Thread Blitter on
+	{0   , 0xfd, 0   ,    2, "Thread Sync"		},
+	{0x01, 0x02, 0x04, 0x00, "Before Exec"		},
+	{0x01, 0x00, 0x01, 0x01, NULL				},
+	{0x01, 0x02, 0x04, 0x04, "Before Draw"		},
+	{0x01, 0x00, 0x01, 0x01, NULL				},
 
-	{0   , 0xfe, 0   ,    2, "Thread Sync"		},
-	{0x01, 0x01, 0x04, 0x00, "Before Exec"		},
-	{0x01, 0x01, 0x04, 0x04, "Before Draw"		},
+	{0   , 0xfd, 0   ,    2, "SH7709S Timing"	},
+	{0x01, 0x01, 0x08, 0x00, "Off"				},
+	{0x01, 0x01, 0x08, 0x08, "On"				},
 
-	{0   , 0xfe, 0   ,    2, "Blitter Timing"	},
+	{0   , 0xfd, 0   ,    2, "Blitter Timing"	},
 	{0x02, 0x01, 0x20, 0x00, "Accurate (Buffis)"},
 	{0x02, 0x01, 0x20, 0x20, "Antiquity"		},
 
-	{0   , 0xfe, 0   ,    2, "Clip Margin (test)"},
+	{0   , 0xfd, 0   ,    2, "Clip Margin (test)"},
 	{0x02, 0x01, 0x40, 0x40, "0  (off)"			},
 	{0x02, 0x01, 0x40, 0x00, "32 (on)"			},
 
-	{0   , 0xfe, 0   ,    2, "Busy Sleep (test)"},
+	{0   , 0xfd, 0   ,    2, "Busy Sleep (test)"},
 	{0x02, 0x01, 0x80, 0x80, "Off"				},
 	{0x02, 0x01, 0x80, 0x00, "On"				},
 
-	{0   , 0xfe, 0   , 0x20, "Blitter Delay"	},
-	{0x02, 0x01, 0x1f, 0x00, "Off"				},
-	{0x02, 0x01, 0x1f, 0x01, "50"				},
-	{0x02, 0x01, 0x1f, 0x02, "51"				},
-	{0x02, 0x01, 0x1f, 0x03, "52"				},
-	{0x02, 0x01, 0x1f, 0x04, "53"				},
-	{0x02, 0x01, 0x1f, 0x05, "54"				},
-	{0x02, 0x01, 0x1f, 0x06, "55"				},
-	{0x02, 0x01, 0x1f, 0x07, "56"				},
-	{0x02, 0x01, 0x1f, 0x08, "57"				},
-	{0x02, 0x01, 0x1f, 0x09, "58"				},
-	{0x02, 0x01, 0x1f, 0x0a, "59"				},
-	{0x02, 0x01, 0x1f, 0x0b, "60"				},
-	{0x02, 0x01, 0x1f, 0x0c, "61"				},
-	{0x02, 0x01, 0x1f, 0x0d, "62"				},
-	{0x02, 0x01, 0x1f, 0x0e, "63"				},
-	{0x02, 0x01, 0x1f, 0x0f, "64"				},
-	{0x02, 0x01, 0x1f, 0x10, "65"				},
-	{0x02, 0x01, 0x1f, 0x11, "66"				},
-	{0x02, 0x01, 0x1f, 0x12, "67"				},
-	{0x02, 0x01, 0x1f, 0x13, "68"				},
-	{0x02, 0x01, 0x1f, 0x14, "69"				},
-	{0x02, 0x01, 0x1f, 0x15, "70"				},
-	{0x02, 0x01, 0x1f, 0x16, "71"				},
-	{0x02, 0x01, 0x1f, 0x17, "72"				},
-	{0x02, 0x01, 0x1f, 0x18, "73"				},
-	{0x02, 0x01, 0x1f, 0x19, "74"				},
-	{0x02, 0x01, 0x1f, 0x1a, "75"				},
-	{0x02, 0x01, 0x1f, 0x1b, "76"				},
-	{0x02, 0x01, 0x1f, 0x1c, "77"				},
-	{0x02, 0x01, 0x1f, 0x1d, "78"				},
-	{0x02, 0x01, 0x1f, 0x1e, "79"				},
-	{0x02, 0x01, 0x1f, 0x1f, "80"				},
+	{0   , 0xfd, 0   , 0x20, "Blitter Delay"	},
+	BLITTER_DELAY_DIP(0x00, "Off")
+	BLITTER_DELAY_DIP(0x01, "50")
+	BLITTER_DELAY_DIP(0x02, "51")
+	BLITTER_DELAY_DIP(0x03, "52")
+	BLITTER_DELAY_DIP(0x04, "53")
+	BLITTER_DELAY_DIP(0x05, "54")
+	BLITTER_DELAY_DIP(0x06, "55")
+	BLITTER_DELAY_DIP(0x07, "56")
+	BLITTER_DELAY_DIP(0x08, "57")
+	BLITTER_DELAY_DIP(0x09, "58")
+	BLITTER_DELAY_DIP(0x0a, "59")
+	BLITTER_DELAY_DIP(0x0b, "60")
+	BLITTER_DELAY_DIP(0x0c, "61")
+	BLITTER_DELAY_DIP(0x0d, "62")
+	BLITTER_DELAY_DIP(0x0e, "63")
+	BLITTER_DELAY_DIP(0x0f, "64")
+	BLITTER_DELAY_DIP(0x10, "65")
+	BLITTER_DELAY_DIP(0x11, "66")
+	BLITTER_DELAY_DIP(0x12, "67")
+	BLITTER_DELAY_DIP(0x13, "68")
+	BLITTER_DELAY_DIP(0x14, "69")
+	BLITTER_DELAY_DIP(0x15, "70")
+	BLITTER_DELAY_DIP(0x16, "71")
+	BLITTER_DELAY_DIP(0x17, "72")
+	BLITTER_DELAY_DIP(0x18, "73")
+	BLITTER_DELAY_DIP(0x19, "74")
+	BLITTER_DELAY_DIP(0x1a, "75")
+	BLITTER_DELAY_DIP(0x1b, "76")
+	BLITTER_DELAY_DIP(0x1c, "77")
+	BLITTER_DELAY_DIP(0x1d, "78")
+	BLITTER_DELAY_DIP(0x1e, "79")
+	BLITTER_DELAY_DIP(0x1f, "80")
 
-	{0   , 0xfe, 0   ,   10, "el_rika's CPU Rate tenth-percent adjust"},
+	{0   , 0xfd, 0   ,   10, "el_rika's CPU Rate tenth-percent adjust"},
 	{0x03, 0x01, 0x0f, 0x00, ".0"				},
 	{0x03, 0x01, 0x0f, 0x01, ".1"				},
 	{0x03, 0x01, 0x0f, 0x02, ".2"				},
@@ -160,7 +164,7 @@ static struct BurnDIPInfo Cv1kDIPList[]=
 {
 	DIP_OFFSET(0x18)
 	{0x00, 0xff, 0xff, 0x00, NULL				},
-	{0x01, 0xff, 0xff, 0x07, NULL				},
+	{0x01, 0xff, 0xff, 0x05, NULL				},
 	{0x02, 0xff, 0xff, 0x00, NULL				},
 	{0x03, 0xff, 0xff, 0x00, NULL				},
 
@@ -185,7 +189,7 @@ static struct BurnDIPInfo Cv1ksDIPList[]=
 {
 	DIP_OFFSET(0x18)
 	{0x00, 0xff, 0xff, 0x00, NULL				},
-	{0x01, 0xff, 0xff, 0x07, NULL				},
+	{0x01, 0xff, 0xff, 0x05, NULL				},
 	{0x02, 0xff, 0xff, 0x00, NULL				},
 	{0x03, 0xff, 0xff, 0x00, NULL				},
 
@@ -201,26 +205,36 @@ static struct BurnDIPInfo Cv1ksDIPList[]=
 STDDIPINFOEXT(Cv1k, Cv1k, Default)
 STDDIPINFOEXT(Cv1ks, Cv1ks, Default)
 
+// devices are accessed through the uncached region, they pay the bus timing (as in MAME)
+static inline void device_access(UINT32 offset, INT32 write)
+{
+	Sh3UpdateAccessCycles(0xa0000000 | offset, write);
+}
+
 static void __fastcall main_write_long(UINT32 offset, UINT32 data)
 {
 	if ((offset & 0xffffff80) == 0x18000000) { // 0x18000000 - 0x18000057
+		device_access(offset, 1);
 		epic12_blitter_write(offset & 0xff, data);
 		return;
 	}
 
-	// Unhandled writes are intentionally ignored. Logging here is prohibitively
-	// expensive when a game polls an unknown register.
+	if (offset > 0x03fffff) bprintf(0, _T("mwl %x  %x\n"), offset, data);
 }
 static void __fastcall main_write_word(UINT32 offset, UINT16 data)
 {
-	(void)offset;
-	(void)data;
+	if (offset > 0x03fffff) bprintf(0, _T("mww %x  %x\n"), offset, data);
 }
 static void __fastcall main_write_byte(UINT32 offset, UINT8 data)
 {
 	if ((offset & 0xffffff80) == 0x18000000) {
+		device_access(offset, 1);
 		epic12_blitter_write(offset & 0xff, data);
 		return;
+	}
+
+	switch (offset & ~7) {
+		case 0x10000000: case 0x10400000: case 0x10c00000: device_access(offset, 1); break;
 	}
 
 	switch (offset) {
@@ -244,13 +258,13 @@ static void __fastcall main_write_byte(UINT32 offset, UINT8 data)
 		case 0x10c00003: serflash_enab_write(data); return;
 	}
 
-	(void)offset;
-	(void)data;
+	if (offset > 0x03fffff) bprintf(0, _T("mwb %x  %x\n"), offset, data);
 }
 
 static UINT32 __fastcall main_read_long(UINT32 offset)
 {
 	if ((offset & 0xffffff80) == 0x18000000) {
+		device_access(offset, 0);
 		return epic12_blitter_read(offset & 0xff);
 	}
 
@@ -261,15 +275,23 @@ static UINT32 __fastcall main_read_long(UINT32 offset)
 static UINT16 __fastcall main_read_word(UINT32 offset)
 {
 	if ((offset & 0xffffff80) == 0x18000000) {
+		device_access(offset, 0);
 		return epic12_blitter_read(offset & 0xff);
 	}
+
+	bprintf(0, _T("mrw %x\n"), offset);
 
 	return 0;
 }
 static UINT8 __fastcall main_read_byte(UINT32 offset)
 {
 	if ((offset & 0xffffff80) == 0x18000000) {
+		device_access(offset, 0);
 		return epic12_blitter_read(offset & 0xff);
+	}
+
+	switch (offset & ~7) {
+		case 0x10000000: case 0x10c00000: device_access(offset, 0); break;
 	}
 
 	switch (offset) {
@@ -281,6 +303,8 @@ static UINT8 __fastcall main_read_byte(UINT32 offset)
 		case 0x10c00001: return (rtc9701_read_bit() & 1) | 0xfe;
 	}
 
+	bprintf(0, _T("mrb %x\n"), offset);
+
 	return 0;
 }
 
@@ -290,12 +314,13 @@ static UINT32 __fastcall main_read_port(UINT32 offset)
 	switch (offset & ~7) {
 		case SH3_PORT_C: return DrvInputs[0];
 		case SH3_PORT_D: return DrvInputs[1];
-		case SH3_PORT_E: return 0xdf | 0x20; // flash ready
+		case SH3_PORT_E: return 0xdf | (serflash_ready_read() ? 0x20 : 0x00); // flash ready
 		case SH3_PORT_F: return DrvInputs[2];
 		case SH3_PORT_L: return DrvInputs[3];
 		case SH3_PORT_J: return 0xff; // blitter(?)
 	}
 
+	bprintf(0, _T("mrp %x\n"), offset);
 	return 0;
 }
 static void __fastcall main_write_port(UINT32 offset, UINT32 data)
@@ -305,45 +330,73 @@ static void __fastcall main_write_port(UINT32 offset, UINT32 data)
 		case SH3_PORT_J: return; // blitter(?)
 	}
 
-	(void)data;
+	bprintf(0, _T("mwp %x, %x\n"), offset, data);
 }
 
-// Verified idle-loop speedhack
+// hacky speedhack handler
 static UINT32 hacky_idle_ram;
 static UINT32 hacky_idle_pc;
 
 static UINT32 __fastcall speedhack_read_long(UINT32 offset)
 {
-	if (offset == hacky_idle_ram) {
-		const UINT32 pc = Sh3GetPC(-1);
-		if (pc == hacky_idle_pc || pc == hacky_idle_pc + 2) {
-			Sh3BurnCycles(speedhack_burn);
-		}
+	UINT32 pc = Sh3GetPC(-1);
+	if ( offset == hacky_idle_ram && (pc == hacky_idle_pc || pc == hacky_idle_pc+2)) {
+		//bprintf(0, _T("l"));
+		Sh3BurnCycles(speedhack_burn);
 	}
-	UINT32 value = *((UINT32 *)(DrvMainRAM + (offset & 0xfffffc)));
-	return (value << 16) | (value >> 16);
+	UINT32 V = *((UINT32 *)(DrvMainRAM + (offset & 0xfffffc)));
+#ifdef LSB_FIRST
+	V = (V << 16) | (V >> 16);
+#endif
+	return V;
+}
+
+static UINT16 __fastcall speedhack_read_word(UINT32 offset)
+{
+#if 0
+	// speedhack for all games uses long handler, just passthru for word/byte
+	// reads since this is a high-traffic area. (0xc000000 - 0xc00ffff)
+	UINT32 pc = Sh3GetPC(-1);
+	if ( offset == hacky_idle_ram && (pc == hacky_idle_pc || pc == hacky_idle_pc+2)) {
+		//bprintf(0, _T("w"));
+		Sh3BurnCycles(speedhack_burn);
+	}
+#endif
+	return *((UINT16 *)(DrvMainRAM + (offset & 0xfffffe)));
+}
+
+static UINT8 __fastcall speedhack_read_byte(UINT32 offset)
+{
+#if 0
+	UINT32 pc = Sh3GetPC(-1);
+	if ( offset == hacky_idle_ram && (pc == hacky_idle_pc || pc == hacky_idle_pc+2)) {
+		//bprintf(0, _T("b"));
+		Sh3BurnCycles(speedhack_burn);
+	}
+#endif
+#ifdef LSB_FIRST
+	offset ^= 1;
+#endif
+	return DrvMainRAM[offset & 0xffffff];
 }
 
 static void speedhack_set(UINT32 ram, UINT32 pc)
 {
 	hacky_idle_ram = ram;
 	hacky_idle_pc = pc;
-	speedhack_mapped = -1;
+
+	Sh3MapHandler(1, 0xc000000, 0xc00ffff, MAP_READ);
+	Sh3SetReadByteHandler (1, speedhack_read_byte);
+	Sh3SetReadWordHandler (1, speedhack_read_word);
+	Sh3SetReadLongHandler (1, speedhack_read_long);
 }
 
-static void speedhack_apply(INT32 enable)
+// cpu time that keeps counting across frames (Sh3TotalCycles() restarts every frame)
+static INT64 flash_cycle_base;
+
+static INT64 flash_time()
 {
-	enable = (enable && hacky_idle_ram && hacky_idle_pc) ? 1 : 0;
-	if (enable == speedhack_mapped) return;
-
-	if (enable) {
-		Sh3MapReadLongHandler(1, 0xc000000, 0xc00ffff);
-		Sh3SetReadLongHandler (1, speedhack_read_long);
-	} else {
-		Sh3MapMemory(DrvMainRAM, 0xc000000, 0xc00ffff, MAP_READ);
-	}
-
-	speedhack_mapped = enable;
+	return flash_cycle_base + Sh3TotalCycles();
 }
 
 static INT32 DrvDoReset()
@@ -360,12 +413,10 @@ static INT32 DrvDoReset()
 	ymz770_reset();
 
 	nExtraCycles[0] = 0;
+	flash_cycle_base = 0;
 
 	nPrevBurnCPUSpeedAdjust = -1;
 	nPrevCPUTenth = 0xff;
-	nPrevBlitterDipB = -1;
-	nPrevBlitterDipC = -1;
-	nPrevBlitterBurnCycles = -1;
 
 	hold_coin.reset();
 
@@ -406,6 +457,10 @@ static INT32 DrvLoadRoms()
 	if (BurnLoadRom(DrvMainROM,  0, 1)) return 1;
 	if (ri.nLen == 0x200000) memcpy (DrvMainROM + 0x200000, DrvMainROM, 0x200000);
 	//if (ri.nLen >= 0x400000) type_d = 1;
+#ifndef LSB_FIRST
+	// u4 is stored as little-endian 16-bit words; the SH-3 core wants native (big-endian) layout here
+	BurnByteswap(DrvMainROM, 0x400000);
+#endif
 
 	if (BurnLoadRom(DrvFlashROM, 1, 1)) return 1;
 
@@ -497,8 +552,7 @@ static INT32 DrvInit()
 	Sh3SetReadPortHandler(main_read_port);
 	Sh3SetWritePortHandler(main_write_port);
 
-	init_speedhack(); // locate the game's verified idle loop
-	speedhack_apply(DrvDips[1] & 0x02);
+	init_speedhack(); // install the hacky speedhack handler
 
 	Sh3Close();
 
@@ -507,7 +561,7 @@ static INT32 DrvInit()
 	rtc9701_init();
 
 	ymz770_init(DrvSoundROM, 0x800000);
-
+	ymz770_set_volume(2.0);
 	ymz770_set_buffered(Sh3TotalCycles, SH3_CLOCK);
 	DrvDoReset();
 
@@ -527,9 +581,6 @@ static INT32 DrvExit()
 	GenericTilesExit();
 
 	is_type_d = 0;
-	hacky_idle_ram = 0;
-	hacky_idle_pc = 0;
-	speedhack_mapped = -1;
 
 	return 0;
 }
@@ -557,32 +608,27 @@ static INT32 DrvFrame()
 		double dPercent = i_percent + (0.1 * (DrvDips[3] & 0xf)); // .x tenth percent comes from DIPS
 
 		DriverClock = (INT32)((INT64)SH3_CLOCK * dPercent / 100);
-		speedhack_burn = DriverClock / 100000; // 10us
+		speedhack_burn = (double)((double)DriverClock / 1000000) * 10; // 10us
 
 		Sh3SetClockCV1k(DriverClock);
 		ymz770_set_buffered(Sh3TotalCycles, DriverClock);
 
 		bprintf(0, _T("Main Clock %d  at %0.1f%%  Adjusted Clock %d\n"), SH3_CLOCK, dPercent, DriverClock);
 	}
-	// These settings are static in normal use. Avoid crossing the device and
-	// thread-control boundary every frame unless a DIP or CPU clock changed.
-	if (nPrevBlitterDipB != DrvDips[1] || nPrevBlitterDipC != DrvDips[2] ||
-		nPrevBlitterBurnCycles != speedhack_burn) {
+	// set blitter delay, blitter threading & speedhack via dip setting
+	{
 		INT32 delay = DrvDips[2] & 0x1f;
 
-		speedhack_apply(DrvDips[1] & 0x02);
 		epic12_set_blitterdelay_method(DrvDips[2] & 0x20);
 		epic12_set_blitterdelay((delay) ? ((delay - 1) + 50) : 0, speedhack_burn);
 		epic12_set_blitterthreading(DrvDips[1] & 1);
-		Sh3SetTimerGranularity(DrvDips[1] & 2);
+		// MAME's slowdown model: cpu cache / bus timing and the flash page read time (25us)
+		Sh3SetCacheTiming(DrvDips[1] & 8);
+		serflash_set_read_timing((DrvDips[1] & 8) ? flash_time : NULL, (INT64)DriverClock * 25 / 1000000);
 
 		// test stuff for el_rika
 		epic12_set_blitter_clipping_margin(!(DrvDips[2] & 0x40));
 		epic12_set_blitter_sleep_on_busy(!(DrvDips[2] & 0x80));
-
-		nPrevBlitterDipB = DrvDips[1];
-		nPrevBlitterDipC = DrvDips[2];
-		nPrevBlitterBurnCycles = speedhack_burn;
 	}
 
 	{
@@ -602,6 +648,7 @@ static INT32 DrvFrame()
 		hold_coin.checklow(1, DrvInputs[0], 1<<3, 2);
 	}
 
+	flash_cycle_base += Sh3TotalCycles();
 	Sh3NewFrame();
 
 	INT32 nInterleave = 240;
@@ -614,11 +661,13 @@ static INT32 DrvFrame()
 	{
 		CPU_RUN(0, Sh3);
 	}
+
 	Sh3SetIRQLine(2, CPU_IRQSTATUS_HOLD);
 
 	if (pBurnSoundOut) {
 		ymz770_update(pBurnSoundOut, nBurnSoundLen);
 	}
+
 	nExtraCycles[0] = nCyclesDone[0] - nCyclesTotal[0];
 
 	Sh3Close();
@@ -628,6 +677,7 @@ static INT32 DrvFrame()
 	if (DrvDips[1] & 4) { // Thread Sync: Before Draw
 		epic12_wait_blitterthread();
 	}
+
 	if (pBurnDraw) {
 		BurnDrvRedraw();
 	}
@@ -653,6 +703,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
 		epic12_scan(nAction, pnMin);
 
 		SCAN_VAR(nExtraCycles);
+		SCAN_VAR(flash_cycle_base);
 
 		hold_coin.scan();
 	}
@@ -663,7 +714,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
 	return 0;
 }
 
-// Mushihime-Sama (2004/10/12.MASTER VER.)
+// Mushihime-Sama (Japan, 2004/10/12.MASTER VER.)
 
 static struct BurnRomInfo mushisamRomDesc[] = {
 	{ "mushisam_u4",	0x0200000, 0x15321b30, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -679,8 +730,8 @@ STD_ROM_FN(mushisam)
 
 struct BurnDriver BurnDrvMushisam = {
 	"mushisam", NULL, NULL, NULL, "2004",
-	"Mushihime-Sama (2004/10/12.MASTER VER.)\0", NULL, "Cave (AMI license)", "CA011",
-	L"Mushihime-Sama\0\u866b\u59eb\u3055\u307e (2004/10/12.MASTER VER.)\0", NULL, NULL, NULL,
+	"Mushihime-Sama (Japan, 2004/10/12.MASTER VER.)\0", NULL, "Cave (AMI license)", "CA011",
+	L"Mushihime-Sama\0\u866b\u59eb\u3055\u307e (Japan, 2004/10/12.MASTER VER.)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, mushisamRomInfo, mushisamRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -688,7 +739,7 @@ struct BurnDriver BurnDrvMushisam = {
 };
 
 
-// Mushihime-Sama (2004/10/12 MASTER VER.)
+// Mushihime-Sama (Japan, 2004/10/12 MASTER VER.)
 
 static struct BurnRomInfo mushisamaRomDesc[] = {
 	{ "mushisama_u4",	0x0200000, 0x0b5b30b2, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -704,8 +755,8 @@ STD_ROM_FN(mushisama)
 
 struct BurnDriver BurnDrvMushisama = {
 	"mushisama", "mushisam", NULL, NULL, "2004",
-	"Mushihime-Sama (2004/10/12 MASTER VER.)\0", NULL, "Cave (AMI license)", "CA011",
-	L"Mushihime-Sama\0\u866b\u59eb\u3055\u307e (2004/10/12 MASTER VER.)\0", NULL, NULL, NULL,
+	"Mushihime-Sama (Japan, 2004/10/12 MASTER VER.)\0", NULL, "Cave (AMI license)", "CA011",
+	L"Mushihime-Sama\0\u866b\u59eb\u3055\u307e (Japan, 2004/10/12 MASTER VER.)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, mushisamaRomInfo, mushisamaRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -713,7 +764,7 @@ struct BurnDriver BurnDrvMushisama = {
 };
 
 
-// Mushihime-Sama (2004/10/12 MASTER VER)
+// Mushihime-Sama (Japan, 2004/10/12 MASTER VER)
 
 static struct BurnRomInfo mushisambRomDesc[] = {
 	{ "mushisamb_u4",	0x0200000, 0x9f1c7f51, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -729,8 +780,8 @@ STD_ROM_FN(mushisamb)
 
 struct BurnDriver BurnDrvMushisamb = {
 	"mushisamb", "mushisam", NULL, NULL, "2004",
-	"Mushihime-Sama (2004/10/12 MASTER VER)\0", NULL, "Cave (AMI license)", "CA011",
-	L"Mushihime-Sama\0\u866b\u59eb\u3055\u307e (2004/10/12 MASTER VER)\0", NULL, NULL, NULL,
+	"Mushihime-Sama (Japan, 2004/10/12 MASTER VER)\0", NULL, "Cave (AMI license)", "CA011",
+	L"Mushihime-Sama\0\u866b\u59eb\u3055\u307e (Japan, 2004/10/12 MASTER VER)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, mushisambRomInfo, mushisambRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -738,7 +789,7 @@ struct BurnDriver BurnDrvMushisamb = {
 };
 
 
-// Espgaluda II (2005/11/14.MASTER VER.)
+// Espgaluda II (Japan, 2005/11/14.MASTER VER.)
 
 static struct BurnRomInfo espgal2RomDesc[] = {
 	{ "espgal2_u4",	0x0200000, 0x2cb37c03, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -754,8 +805,8 @@ STD_ROM_FN(espgal2)
 
 struct BurnDriver BurnDrvEspgal2 = {
 	"espgal2", NULL, NULL, NULL, "2005",
-	"Espgaluda II (2005/11/14.MASTER VER.)\0", NULL, "Cave (AMI license)", "CA013",
-	L"Espgaluda II\0\u30a8\u30b9\u30d7\u30ac\u30eb\u30fc\u30c0II (2005/11/14.MASTER VER.)\0", NULL, NULL, NULL,
+	"Espgaluda II (Japan, 2005/11/14.MASTER VER.)\0", NULL, "Cave (AMI license)", "CA013",
+	L"Espgaluda II\0\u30a8\u30b9\u30d7\u30ac\u30eb\u30fc\u30c0II (Japan, 2005/11/14.MASTER VER.)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, espgal2RomInfo, espgal2RomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -763,7 +814,7 @@ struct BurnDriver BurnDrvEspgal2 = {
 };
 
 
-// Espgaluda II (2005/11/14 MASTER VER, newer CV1000-B PCB)
+// Espgaluda II (Japan, 2005/11/14 MASTER VER, newer CV1000-B PCB)
 
 static struct BurnRomInfo espgal2aRomDesc[] = {
 	{ "espgal2a_u4",	0x0200000, 0x843608b8, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -779,8 +830,8 @@ STD_ROM_FN(espgal2a)
 
 struct BurnDriver BurnDrvEspgal2a = {
 	"espgal2a", "espgal2", NULL, NULL, "2005",
-	"Espgaluda II (2005/11/14 MASTER VER, newer CV1000-B PCB)\0", NULL, "Cave (AMI license)", "CA013",
-	L"Espgaluda II\0\u30a8\u30b9\u30d7\u30ac\u30eb\u30fc\u30c0II (2005/11/14 MASTER VER, newer CV1000-B PCB)\0", NULL, NULL, NULL,
+	"Espgaluda II (Japan, 2005/11/14 MASTER VER, newer CV1000-B PCB)\0", NULL, "Cave (AMI license)", "CA013",
+	L"Espgaluda II\0\u30a8\u30b9\u30d7\u30ac\u30eb\u30fc\u30c0II (Japan, 2005/11/14 MASTER VER, newer CV1000-B PCB)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, espgal2aRomInfo, espgal2aRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -788,7 +839,7 @@ struct BurnDriver BurnDrvEspgal2a = {
 };
 
 
-// Espgaluda II (2005/11/14 MASTER VER, original CV1000-B PCB)
+// Espgaluda II (Japan, 2005/11/14 MASTER VER, original CV1000-B PCB)
 
 static struct BurnRomInfo espgal2bRomDesc[] = {
 	{ "espgal2b_u4",	0x0200000, 0x09c908bb, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -804,8 +855,8 @@ STD_ROM_FN(espgal2b)
 
 struct BurnDriver BurnDrvEspgal2b = {
 	"espgal2b", "espgal2", NULL, NULL, "2005",
-	"Espgaluda II (2005/11/14 MASTER VER, original CV1000-B PCB)\0", NULL, "Cave (AMI license)", "CA013",
-	L"Espgaluda II\0\u30a8\u30b9\u30d7\u30ac\u30eb\u30fc\u30c0II (2005/11/14 MASTER VER, original CV1000-B PCB)\0", NULL, NULL, NULL,
+	"Espgaluda II (Japan, 2005/11/14 MASTER VER, original CV1000-B PCB)\0", NULL, "Cave (AMI license)", "CA013",
+	L"Espgaluda II\0\u30a8\u30b9\u30d7\u30ac\u30eb\u30fc\u30c0II (Japan, 2005/11/14 MASTER VER, original CV1000-B PCB)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, espgal2bRomInfo, espgal2bRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -813,7 +864,7 @@ struct BurnDriver BurnDrvEspgal2b = {
 };
 
 
-// Puzzle! Mushihime-Tama (2005/09/09.MASTER VER)
+// Puzzle! Mushihime-Tama (Japan, 2005/09/09.MASTER VER)
 
 static struct BurnRomInfo mushitamRomDesc[] = {
 	{ "mushitam_u4",	0x0200000, 0xc49eb6b1, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -829,7 +880,7 @@ STD_ROM_FN(mushitam)
 
 struct BurnDriver BurnDrvMushitam = {
 	"mushitam", NULL, NULL, NULL, "2005",
-	"Puzzle! Mushihime-Tama (2005/09/09.MASTER VER)\0", NULL, "Cave (AMI license)", "CA???",
+	"Puzzle! Mushihime-Tama (Japan, 2005/09/09.MASTER VER)\0", NULL, "Cave (AMI license)", "CA???",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING, 2, HARDWARE_CAVE_CV1000, GBF_PUZZLE, 0,
 	NULL, mushitamRomInfo, mushitamRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
@@ -838,7 +889,7 @@ struct BurnDriver BurnDrvMushitam = {
 };
 
 
-// Puzzle! Mushihime-Tama (2005/09/09 MASTER VER)
+// Puzzle! Mushihime-Tama (Japan, 2005/09/09 MASTER VER)
 
 static struct BurnRomInfo mushitamaRomDesc[] = {
 	{ "mushitama_u4",	0x0200000, 0x4a23e6c8, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -854,7 +905,7 @@ STD_ROM_FN(mushitama)
 
 struct BurnDriver BurnDrvMushitama = {
 	"mushitama", "mushitam", NULL, NULL, "2005",
-	"Puzzle! Mushihime-Tama (2005/09/09 MASTER VER)\0", NULL, "Cave (AMI license)", "CA???",
+	"Puzzle! Mushihime-Tama (Japan, 2005/09/09 MASTER VER)\0", NULL, "Cave (AMI license)", "CA???",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE, 2, HARDWARE_CAVE_CV1000, GBF_PUZZLE, 0,
 	NULL, mushitamaRomInfo, mushitamaRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
@@ -863,7 +914,7 @@ struct BurnDriver BurnDrvMushitama = {
 };
 
 
-// Mushihime-Sama Futari Ver 1.5 (2006/12/8.MASTER VER. 1.54.)
+// Mushihime-Sama Futari Ver 1.5 (Japan, 2006/12/8.MASTER VER. 1.54.)
 
 static struct BurnRomInfo futari15RomDesc[] = {
 	{ "futari15_u4",	0x0200000, 0xe8c5f128, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -879,8 +930,8 @@ STD_ROM_FN(futari15)
 
 struct BurnDriver BurnDrvFutari15 = {
 	"futari15", NULL, NULL, NULL, "2006",
-	"Mushihime-Sama Futari Ver 1.5 (2006/12/8.MASTER VER. 1.54.)\0", NULL, "Cave (AMI license)", "CA015",
-	L"Mushihime-Sama Futari Ver 1.5\0\u866b\u59eb\u3055\u307e\u3075\u305f\u308a Ver 1.5 (2006/12/8.MASTER VER. 1.54.)\0", NULL, NULL, NULL,
+	"Mushihime-Sama Futari Ver 1.5 (Japan, 2006/12/8.MASTER VER. 1.54.)\0", NULL, "Cave (AMI license)", "CA015",
+	L"Mushihime-Sama Futari Ver 1.5\0\u866b\u59eb\u3055\u307e\u3075\u305f\u308a Ver 1.5 (Japan, 2006/12/8.MASTER VER. 1.54.)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, futari15RomInfo, futari15RomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -888,7 +939,7 @@ struct BurnDriver BurnDrvFutari15 = {
 };
 
 
-// Mushihime-Sama Futari Ver 1.5 (2006/12/8 MASTER VER 1.54)
+// Mushihime-Sama Futari Ver 1.5 (Japan, 2006/12/8 MASTER VER 1.54)
 
 static struct BurnRomInfo futari15aRomDesc[] = {
 	{ "futari15a_u4",	0x0200000, 0xa609cf89, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -904,8 +955,8 @@ STD_ROM_FN(futari15a)
 
 struct BurnDriver BurnDrvFutari15a = {
 	"futari15a", "futari15", NULL, NULL, "2006",
-	"Mushihime-Sama Futari Ver 1.5 (2006/12/8 MASTER VER 1.54)\0", NULL, "Cave (AMI license)", "CA015",
-	L"Mushihime-Sama Futari Ver 1.5\0\u866b\u59eb\u3055\u307e\u3075\u305f\u308a Ver 1.5 (2006/12/8 MASTER VER 1.54)\0", NULL, NULL, NULL,
+	"Mushihime-Sama Futari Ver 1.5 (Japan, 2006/12/8 MASTER VER 1.54)\0", NULL, "Cave (AMI license)", "CA015",
+	L"Mushihime-Sama Futari Ver 1.5\0\u866b\u59eb\u3055\u307e\u3075\u305f\u308a Ver 1.5 (Japan, 2006/12/8 MASTER VER 1.54)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, futari15aRomInfo, futari15aRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -913,7 +964,7 @@ struct BurnDriver BurnDrvFutari15a = {
 };
 
 
-// Mushihime-Sama Futari Ver 1.0 (2006/10/23 MASTER VER.)
+// Mushihime-Sama Futari Ver 1.0 (Japan, 2006/10/23 MASTER VER.)
 
 static struct BurnRomInfo futari10RomDesc[] = {
 	{ "futari10_u4",	0x0200000, 0xb127dca7, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -929,8 +980,8 @@ STD_ROM_FN(futari10)
 
 struct BurnDriver BurnDrvFutari10 = {
 	"futari10", "futari15", NULL, NULL, "2006",
-	"Mushihime-Sama Futari Ver 1.0 (2006/10/23 MASTER VER.)\0", NULL, "Cave (AMI license)", "CA015",
-	L"Mushihime-Sama Futari Ver 1.0\0\u866b\u59eb\u3055\u307e\u3075\u305f\u308a Ver 1.0 (2006/10/23 MASTER VER.)\0", NULL, NULL, NULL,
+	"Mushihime-Sama Futari Ver 1.0 (Japan, 2006/10/23 MASTER VER.)\0", NULL, "Cave (AMI license)", "CA015",
+	L"Mushihime-Sama Futari Ver 1.0\0\u866b\u59eb\u3055\u307e\u3075\u305f\u308a Ver 1.0 (Japan, 2006/10/23 MASTER VER.)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, futari10RomInfo, futari10RomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -938,7 +989,7 @@ struct BurnDriver BurnDrvFutari10 = {
 };
 
 
-// Mushihime-Sama Futari Black Label - Another Ver (2009/11/27 INTERNATIONAL BL)
+// Mushihime-Sama Futari Black Label - Another Ver (World, 2009/11/27 INTERNATIONAL BL)
 
 static struct BurnRomInfo futariblRomDesc[] = {
 	{ "futaribli_u4",	0x0200000, 0x1971dd16, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -954,7 +1005,7 @@ STD_ROM_FN(futaribl)
 
 struct BurnDriver BurnDrvFutaribl = {
 	"futaribl", NULL, NULL, NULL, "2007",
-	"Mushihime-Sama Futari Black Label - Another Ver (2009/11/27 INTERNATIONAL BL)\0", NULL, "Cave (AMI license)", "CA015B",
+	"Mushihime-Sama Futari Black Label - Another Ver (World, 2009/11/27 INTERNATIONAL BL)\0", NULL, "Cave (AMI license)", "CA015B",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, futariblRomInfo, futariblRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
@@ -963,7 +1014,7 @@ struct BurnDriver BurnDrvFutaribl = {
 };
 
 
-// Mushihime-Sama Futari Black Label (2007/12/11 BLACK LABEL VER)
+// Mushihime-Sama Futari Black Label (Japan, 2007/12/11 BLACK LABEL VER)
 
 static struct BurnRomInfo futaribljRomDesc[] = {
 	{ "futariblk_u4",	0x0200000, 0xb9467b6d, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -979,7 +1030,7 @@ STD_ROM_FN(futariblj)
 
 struct BurnDriver BurnDrvFutariblj = {
 	"futariblj", "futaribl", NULL, NULL, "2007",
-	"Mushihime-Sama Futari Black Label (2007/12/11 BLACK LABEL VER)\0", NULL, "Cave (AMI license)", "CA015B",
+	"Mushihime-Sama Futari Black Label (Japan, 2007/12/11 BLACK LABEL VER)\0", NULL, "Cave (AMI license)", "CA015B",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, futaribljRomInfo, futaribljRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
@@ -988,7 +1039,7 @@ struct BurnDriver BurnDrvFutariblj = {
 };
 
 
-// Mushihime-Sama Matsuri Ver 1.5 (2011/5/23 CAVEMATSURI VER1.5)
+// Mushihime-Sama Matsuri Ver 1.5 (Japan, 2011/5/23 CAVEMATSURI VER1.5)
 
 static struct BurnRomInfo matsuri15RomDesc[] = {
 	{ "matsuri15_u4",	0x0200000, 0x6af99f0e, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1004,7 +1055,7 @@ STD_ROM_FN(matsuri15)
 
 struct BurnDriver BurnDrvMatsuri15 = {
 	"matsuri15", NULL, NULL, NULL, "2011",
-	"Mushihime-Sama Matsuri Ver 1.5 (2011/5/23 CAVEMATSURI VER1.5)\0", NULL, "Cave (AMI license)", "CA0??",
+	"Mushihime-Sama Matsuri Ver 1.5 (Japan, 2011/5/23 CAVEMATSURI VER1.5)\0", NULL, "Cave (AMI license)", "CA0??",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, matsuri15RomInfo, matsuri15RomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
@@ -1012,7 +1063,7 @@ struct BurnDriver BurnDrvMatsuri15 = {
 	240, 320, 3, 4
 };
 
-// Ibara (2005/03/22 MASTER VER.., '06. 3. 7 ver.)
+// Ibara (Japan, 2005/03/22 MASTER VER.., '06. 3. 7 ver.)
 
 static struct BurnRomInfo ibaraRomDesc[] = {
 	{ "ibara_u4",		0x0200000, 0xd5fb6657, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1028,8 +1079,8 @@ STD_ROM_FN(ibara)
 
 struct BurnDriver BurnDrvIbara = {
 	"ibara", NULL, NULL, NULL, "2005",
-	"Ibara (2005/03/22 MASTER VER.., '06. 3. 7 ver.)\0", NULL, "Cave (AMI license)", "CA012",
-	L"Ibara\0\u92f3\u8594\u8587 (2005/03/22 MASTER VER.., '06. 3. 7 ver.)\0", NULL, NULL, NULL,
+	"Ibara (Japan, 2005/03/22 MASTER VER.., '06. 3. 7 ver.)\0", NULL, "Cave (AMI license)", "CA012",
+	L"Ibara\0\u92f3\u8594\u8587 (Japan, 2005/03/22 MASTER VER.., '06. 3. 7 ver.)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, ibaraRomInfo, ibaraRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1ksDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -1037,7 +1088,7 @@ struct BurnDriver BurnDrvIbara = {
 };
 
 
-// Ibara (2005/03/22 MASTER VER..)
+// Ibara (Japan, 2005/03/22 MASTER VER..)
 
 static struct BurnRomInfo ibaraoRomDesc[] = {
 	{ "ibarao_u4",		0x0200000, 0x8e6c155d, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1053,8 +1104,8 @@ STD_ROM_FN(ibarao)
 
 struct BurnDriver BurnDrvIbarao = {
 	"ibarao", "ibara", NULL, NULL, "2005",
-	"Ibara (2005/03/22 MASTER VER..)\0", NULL, "Cave (AMI license)", "CA012",
-	L"Ibara\0\u92f3\u8594\u8587 (2005/03/22 MASTER VER..)\0", NULL, NULL, NULL,
+	"Ibara (Japan, 2005/03/22 MASTER VER..)\0", NULL, "Cave (AMI license)", "CA012",
+	L"Ibara\0\u92f3\u8594\u8587 (Japan, 2005/03/22 MASTER VER..)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, ibaraoRomInfo, ibaraoRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1ksDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -1062,7 +1113,7 @@ struct BurnDriver BurnDrvIbarao = {
 };
 
 
-// Ibara Kuro Black Label (2006/02/06. MASTER VER.)
+// Ibara Kuro Black Label (Japan, 2006/02/06. MASTER VER.)
 
 static struct BurnRomInfo ibarablkRomDesc[] = {
 	{ "ibarablk_u4",	0x0200000, 0xee1f1f77, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1078,7 +1129,7 @@ STD_ROM_FN(ibarablk)
 
 struct BurnDriver BurnDrvIbarablk = {
 	"ibarablk", NULL, NULL, NULL, "2006",
-	"Ibara Kuro Black Label (2006/02/06. MASTER VER.)\0", NULL, "Cave (AMI license)", "CA012B",
+	"Ibara Kuro Black Label (Japan, 2006/02/06. MASTER VER.)\0", NULL, "Cave (AMI license)", "CA012B",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, ibarablkRomInfo, ibarablkRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1ksDIPInfo,
@@ -1087,7 +1138,7 @@ struct BurnDriver BurnDrvIbarablk = {
 };
 
 
-// Ibara Kuro Black Label (2006/02/06 MASTER VER.)
+// Ibara Kuro Black Label (Japan, 2006/02/06 MASTER VER.)
 
 static struct BurnRomInfo ibarablkaRomDesc[] = {
 	{ "ibarablka_u4",	0x0200000, 0xa9d43839, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1103,7 +1154,7 @@ STD_ROM_FN(ibarablka)
 
 struct BurnDriver BurnDrvIbarablka = {
 	"ibarablka", "ibarablk", NULL, NULL, "2006",
-	"Ibara Kuro Black Label (2006/02/06 MASTER VER.)\0", NULL, "Cave (AMI license)", "CA012B",
+	"Ibara Kuro Black Label (Japan, 2006/02/06 MASTER VER.)\0", NULL, "Cave (AMI license)", "CA012B",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, ibarablkaRomInfo, ibarablkaRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1ksDIPInfo,
@@ -1112,7 +1163,7 @@ struct BurnDriver BurnDrvIbarablka = {
 };
 
 
-// Deathsmiles (2007/10/09 MASTER VER)
+// Deathsmiles (Japan, 2007/10/09 MASTER VER)
 
 static struct BurnRomInfo deathsmlRomDesc[] = {
 	{ "u4",				0x0200000, 0x1a7b98bf, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1128,8 +1179,8 @@ STD_ROM_FN(deathsml)
 
 struct BurnDriver BurnDrvDeathsml = {
 	"deathsml", NULL, NULL, NULL, "2007",
-	"Deathsmiles (2007/10/09 MASTER VER)\0", NULL, "Cave (AMI license)", "CA017",
-	L"Deathsmiles\0\u30C7\u30B9\u30B9\u30DE\u30A4\u30EB\u30BA (2007/10/09 MASTER VER)\0", NULL, NULL, NULL,
+	"Deathsmiles (Japan, 2007/10/09 MASTER VER)\0", NULL, "Cave (AMI license)", "CA017",
+	L"Deathsmiles\0\uc730\ub930\ub930\ua430\ueb30\uba30 (Japan, 2007/10/09 MASTER VER)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_HORSHOOT, 0,
 	NULL, deathsmlRomInfo, deathsmlRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -1137,7 +1188,7 @@ struct BurnDriver BurnDrvDeathsml = {
 };
 
 
-// Muchi Muchi Pork! (2007/ 4/17 MASTER VER.)
+// Muchi Muchi Pork! (Japan, 2007/ 4/17 MASTER VER.)
 
 static struct BurnRomInfo mmporkRomDesc[] = {
 	{ "u4",				0x0200000, 0xd06cfa42, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1153,8 +1204,8 @@ STD_ROM_FN(mmpork)
 
 struct BurnDriver BurnDrvMmpork = {
 	"mmpork", NULL, NULL, NULL, "2007",
-	"Muchi Muchi Pork! (2007/ 4/17 MASTER VER.)\0", NULL, "Cave (AMI license)", "CA016",
-	L"Muchi Muchi Pork!\0\u3080\u3061\u3080\u3061\u30dd\u30fc\u30af! (2007/ 4/17 MASTER VER.)\0", NULL, NULL, NULL,
+	"Muchi Muchi Pork! (Japan, 2007/ 4/17 MASTER VER.)\0", NULL, "Cave (AMI license)", "CA016",
+	L"Muchi Muchi Pork!\0\u3080\u3061\u3080\u3061\u30dd\u30fc\u30af! (Japan, 2007/ 4/17 MASTER VER.)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, mmporkRomInfo, mmporkRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1ksDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -1162,7 +1213,7 @@ struct BurnDriver BurnDrvMmpork = {
 };
 
 
-// Medal Mahjong Moukari Bancho (2007/06/05 MASTER VER.)
+// Medal Mahjong Moukari Bancho (Japan, 2007/06/05 MASTER VER.)
 
 static struct BurnRomInfo mmmbancRomDesc[] = {
 	{ "u4",				0x0200000, 0x5589d8c6, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1178,7 +1229,7 @@ STD_ROM_FN(mmmbanc)
 
 struct BurnDriverD BurnDrvMmmbanc = {
 	"mmmbanc", NULL, NULL, NULL, "2007",
-	"Medal Mahjong Moukari Bancho (2007/06/05 MASTER VER.)\0", NULL, "Cave (AMI license)", "CMDL01",
+	"Medal Mahjong Moukari Bancho (Japan, 2007/06/05 MASTER VER.)\0", NULL, "Cave (AMI license)", "CMDL01",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_NOT_WORKING, 2, HARDWARE_CAVE_CV1000, GBF_MISC, 0,
 	NULL, mmmbancRomInfo, mmmbancRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
@@ -1187,7 +1238,7 @@ struct BurnDriverD BurnDrvMmmbanc = {
 };
 
 
-// Pink Sweets: Ibara Sorekara (2006/04/06 MASTER VER....)
+// Pink Sweets: Ibara Sorekara (Japan, 2006/04/06 MASTER VER....)
 
 static struct BurnRomInfo pinkswtsRomDesc[] = {
 	{ "pinkswts_u4",	0x0200000, 0x5d812c9e, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1203,8 +1254,8 @@ STD_ROM_FN(pinkswts)
 
 struct BurnDriver BurnDrvPinkswts = {
 	"pinkswts", NULL, NULL, NULL, "2006",
-	"Pink Sweets: Ibara Sorekara (2006/04/06 MASTER VER....)\0", NULL, "Cave (AMI license)", "CA014",
-	L"Pink Sweets: Ibara Sorekara\0\u30d4\u30f3\u30af\u30b9\u30a6\u30a3\u30fc\u30c4 \uff5e\u92f3\u8594\u8587\u305d\u308c\u304b\u3089\uff5e (2006/04/06 MASTER VER....)\0", NULL, NULL, NULL,
+	"Pink Sweets: Ibara Sorekara (Japan, 2006/04/06 MASTER VER....)\0", NULL, "Cave (AMI license)", "CA014",
+	L"Pink Sweets: Ibara Sorekara\0\u30d4\u30f3\u30af\u30b9\u30a6\u30a3\u30fc\u30c4 \uff5e\u92f3\u8594\u8587\u305d\u308c\u304b\u3089\uff5e (Japan, 2006/04/06 MASTER VER....)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, pinkswtsRomInfo, pinkswtsRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1ksDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -1212,7 +1263,7 @@ struct BurnDriver BurnDrvPinkswts = {
 };
 
 
-// Pink Sweets: Ibara Sorekara (2006/04/06 MASTER VER...)
+// Pink Sweets: Ibara Sorekara (Japan, 2006/04/06 MASTER VER...)
 
 static struct BurnRomInfo pinkswtsaRomDesc[] = {
 	{ "pnkswtsa_u4",	0x0200000, 0xee3339b2, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1228,8 +1279,8 @@ STD_ROM_FN(pinkswtsa)
 
 struct BurnDriver BurnDrvPinkswtsa = {
 	"pinkswtsa", "pinkswts", NULL, NULL, "2006",
-	"Pink Sweets: Ibara Sorekara (2006/04/06 MASTER VER...)\0", NULL, "Cave (AMI license)", "CA014",
-	L"Pink Sweets: Ibara Sorekara\0\u30d4\u30f3\u30af\u30b9\u30a6\u30a3\u30fc\u30c4 \uff5e\u92f3\u8594\u8587\u305d\u308c\u304b\u3089\uff5e (2006/04/06 MASTER VER...)\0", NULL, NULL, NULL,
+	"Pink Sweets: Ibara Sorekara (Japan, 2006/04/06 MASTER VER...)\0", NULL, "Cave (AMI license)", "CA014",
+	L"Pink Sweets: Ibara Sorekara\0\u30d4\u30f3\u30af\u30b9\u30a6\u30a3\u30fc\u30c4 \uff5e\u92f3\u8594\u8587\u305d\u308c\u304b\u3089\uff5e (Japan, 2006/04/06 MASTER VER...)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, pinkswtsaRomInfo, pinkswtsaRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1ksDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -1237,7 +1288,7 @@ struct BurnDriver BurnDrvPinkswtsa = {
 };
 
 
-// Pink Sweets: Ibara Sorekara (2006/04/06 MASTER VER.)
+// Pink Sweets: Ibara Sorekara (Japan, 2006/04/06 MASTER VER.)
 
 static struct BurnRomInfo pinkswtsbRomDesc[] = {
 	{ "pnkswtsb_u4",	0x0200000, 0x68bcc009, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1253,8 +1304,8 @@ STD_ROM_FN(pinkswtsb)
 
 struct BurnDriver BurnDrvPinkswtsb = {
 	"pinkswtsb", "pinkswts", NULL, NULL, "2006",
-	"Pink Sweets: Ibara Sorekara (2006/04/06 MASTER VER.)\0", NULL, "Cave (AMI license)", "CA014",
-	L"Pink Sweets: Ibara Sorekara\0\u30d4\u30f3\u30af\u30b9\u30a6\u30a3\u30fc\u30c4 \uff5e\u92f3\u8594\u8587\u305d\u308c\u304b\u3089\uff5e (2006/04/06 MASTER VER.)\0", NULL, NULL, NULL,
+	"Pink Sweets: Ibara Sorekara (Japan, 2006/04/06 MASTER VER.)\0", NULL, "Cave (AMI license)", "CA014",
+	L"Pink Sweets: Ibara Sorekara\0\u30d4\u30f3\u30af\u30b9\u30a6\u30a3\u30fc\u30c4 \uff5e\u92f3\u8594\u8587\u305d\u308c\u304b\u3089\uff5e (Japan, 2006/04/06 MASTER VER.)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, pinkswtsbRomInfo, pinkswtsbRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1ksDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -1262,7 +1313,7 @@ struct BurnDriver BurnDrvPinkswtsb = {
 };
 
 
-// Pink Sweets: Ibara Sorekara (2006/xx/xx MASTER VER.)
+// Pink Sweets: Ibara Sorekara (Japan, 2006/xx/xx MASTER VER.)
 
 static struct BurnRomInfo pinkswtsxRomDesc[] = {
 	{ "pnkswtsx_u4",	0x0200000, 0x8fe05bf0, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1278,8 +1329,8 @@ STD_ROM_FN(pinkswtsx)
 
 struct BurnDriver BurnDrvPinkswtsx = {
 	"pinkswtsx", "pinkswts", NULL, NULL, "2006",
-	"Pink Sweets: Ibara Sorekara (2006/xx/xx MASTER VER.)\0", NULL, "Cave (AMI license)", "CA014",
-	L"Pink Sweets: Ibara Sorekara\0\u30d4\u30f3\u30af\u30b9\u30a6\u30a3\u30fc\u30c4 \uff5e\u92f3\u8594\u8587\u305d\u308c\u304b\u3089\uff5e (2006/xx/xx MASTER VER.)\0", NULL, NULL, NULL,
+	"Pink Sweets: Ibara Sorekara (Japan, 2006/xx/xx MASTER VER.)\0", NULL, "Cave (AMI license)", "CA014",
+	L"Pink Sweets: Ibara Sorekara\0\u30d4\u30f3\u30af\u30b9\u30a6\u30a3\u30fc\u30c4 \uff5e\u92f3\u8594\u8587\u305d\u308c\u304b\u3089\uff5e (Japan, 2006/xx/xx MASTER VER.)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, 0,
 	NULL, pinkswtsxRomInfo, pinkswtsxRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1ksDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -1312,7 +1363,7 @@ struct BurnDriver BurnDrvPinkswtssc = {
 };
 
 
-// DoDonPachi Dai-Fukkatsu Ver 1.5 (2008/06/23 MASTER VER 1.5)
+// DoDonPachi Dai-Fukkatsu Ver 1.5 (Japan, 2008/06/23 MASTER VER 1.5)
 
 static struct BurnRomInfo ddpdfkRomDesc[] = {
 	{ "ddpdfk_u4",		0x0400000, 0x9976d699, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1328,8 +1379,8 @@ STD_ROM_FN(ddpdfk)
 
 struct BurnDriver BurnDrvDdpdfk = {
 	"ddpdfk", NULL, NULL, NULL, "2008",
-	"DoDonPachi Dai-Fukkatsu Ver 1.5 (2008/06/23 MASTER VER 1.5)\0", NULL, "Cave (AMI license)", "CA019",
-	L"DoDonPachi Dai-Fukkatsu Ver 1.5\0\u6012\u9996\u9818\u8702 \u5927\u5fa9\u6d3b Ver 1.5 (2008/06/23 MASTER VER 1.5)\0", NULL, NULL, NULL,
+	"DoDonPachi Dai-Fukkatsu Ver 1.5 (Japan, 2008/06/23 MASTER VER 1.5)\0", NULL, "Cave (AMI license)", "CA019",
+	L"DoDonPachi Dai-Fukkatsu Ver 1.5\0\u6012\u9996\u9818\u8702 \u5927\u5fa9\u6d3b Ver 1.5 (Japan, 2008/06/23 MASTER VER 1.5)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, FBF_DONPACHI,
 	NULL, ddpdfkRomInfo, ddpdfkRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -1337,7 +1388,7 @@ struct BurnDriver BurnDrvDdpdfk = {
 };
 
 
-// DoDonPachi Dai-Fukkatsu Ver 1.0 (2008/05/16 MASTER VER)
+// DoDonPachi Dai-Fukkatsu Ver 1.0 (Japan, 2008/05/16 MASTER VER)
 
 static struct BurnRomInfo ddpdfk10RomDesc[] = {
 	{ "ddpdfk10_u4",	0x0400000, 0xa3d650b2, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1353,8 +1404,8 @@ STD_ROM_FN(ddpdfk10)
 
 struct BurnDriver BurnDrvDdpdfk10 = {
 	"ddpdfk10", "ddpdfk", NULL, NULL, "2008",
-	"DoDonPachi Dai-Fukkatsu Ver 1.0 (2008/05/16 MASTER VER)\0", NULL, "Cave (AMI license)", "CA019",
-	L"DoDonPachi Dai-Fukkatsu Ver 1.0\0\u6012\u9996\u9818\u8702 \u5927\u5fa9\u6d3b Ver 1.0 (2008/05/16 MASTER VER)\0", NULL, NULL, NULL,
+	"DoDonPachi Dai-Fukkatsu Ver 1.0 (Japan, 2008/05/16 MASTER VER)\0", NULL, "Cave (AMI license)", "CA019",
+	L"DoDonPachi Dai-Fukkatsu Ver 1.0\0\u6012\u9996\u9818\u8702 \u5927\u5fa9\u6d3b Ver 1.0 (Japan, 2008/05/16 MASTER VER)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, FBF_DONPACHI,
 	NULL, ddpdfk10RomInfo, ddpdfk10RomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -1362,7 +1413,7 @@ struct BurnDriver BurnDrvDdpdfk10 = {
 };
 
 
-// Deathsmiles MegaBlack Label (2008/10/06 MEGABLACK LABEL VER)
+// Deathsmiles MegaBlack Label (Japan, 2008/10/06 MEGABLACK LABEL VER)
 
 static struct BurnRomInfo dsmblRomDesc[] = {
 	{ "u4",				0x0400000, 0x77fc5ad1, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1378,8 +1429,8 @@ STD_ROM_FN(dsmbl)
 
 struct BurnDriver BurnDrvDsmbl = {
 	"dsmbl", NULL, NULL, NULL, "2008",
-	"Deathsmiles MegaBlack Label (2008/10/06 MEGABLACK LABEL VER)\0", NULL, "Cave (AMI license)", "CA017B",
-	L"Deathsmiles MegaBlack Label\0\u30C7\u30B9\u30B9\u30DE\u30A4\u30EB\u30BA \u30E1\u30AC\u30D6\u30E9\u30C3\u30AF\u30EC\u30FC\u30D9\u30EB (2008/10/06 MEGABLACK LABEL VER)\0", NULL, NULL, NULL,
+	"Deathsmiles MegaBlack Label (Japan, 2008/10/06 MEGABLACK LABEL VER)\0", NULL, "Cave (AMI license)", "CA017B",
+	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_HORSHOOT, 0,
 	NULL, dsmblRomInfo, dsmblRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -1387,7 +1438,7 @@ struct BurnDriver BurnDrvDsmbl = {
 };
 
 
-// DoDonPachi Dai-Fukkatsu Black Label (2010/1/18 BLACK LABEL)
+// DoDonPachi Dai-Fukkatsu Black Label (Japan, 2010/1/18 BLACK LABEL)
 
 static struct BurnRomInfo dfkblRomDesc[] = {
 	{ "u4",				0x0400000, 0x8092ca9d, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1403,8 +1454,8 @@ STD_ROM_FN(dfkbl)
 
 struct BurnDriver BurnDrvDfkbl = {
 	"dfkbl", NULL, NULL, NULL, "2010",
-	"DoDonPachi Dai-Fukkatsu Black Label (2010/1/18 BLACK LABEL)\0", NULL, "Cave", "CA019B",
-	L"DoDonPachi Dai-Fukkatsu Black Label\0\u6012\u9996\u9818\u8702 \u5927\u5fa9\u6d3b (2010/1/18 BLACK LABEL)\0", NULL, NULL, NULL,
+	"DoDonPachi Dai-Fukkatsu Black Label (Japan, 2010/1/18 BLACK LABEL)\0", NULL, "Cave", "CA019B",
+	L"DoDonPachi Dai-Fukkatsu Black Label\0\u6012\u9996\u9818\u8702 \u5927\u5fa9\u6d3b (Japan, 2010/1/18 BLACK LABEL)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, FBF_DONPACHI,
 	NULL, dfkblRomInfo, dfkblRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -1412,7 +1463,7 @@ struct BurnDriver BurnDrvDfkbl = {
 };
 
 
-// DoDonPachi SaiDaiOuJou (2012/ 4/20)
+// DoDonPachi SaiDaiOuJou (Japan, 2012/ 4/20)
 
 static struct BurnRomInfo ddpsdojRomDesc[] = {
 	{ "u4",				0x0400100, 0xe2a4411c, 2 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1428,8 +1479,8 @@ STD_ROM_FN(ddpsdoj)
 
 struct BurnDriver BurnDrvDdpsdoj = {
 	"ddpsdoj", NULL, NULL, NULL, "2012",
-	"DoDonPachi SaiDaiOuJou (2012/ 4/20)\0", NULL, "Cave", "CA???",
-	L"DoDonPachi SaiDaiOuJou\0\u6012\u9996\u9818\u8702 \u6700\u5927\u5f80\u751f (2012/4/20)\0", NULL, NULL, NULL,
+	"DoDonPachi SaiDaiOuJou (Japan, 2012/ 4/20)\0", NULL, "Cave", "CA???",
+	L"DoDonPachi SaiDaiOuJou\0\u6012\u9996\u9818\u8702 \u6700\u5927\u5f80\u751f (Japan, 2012/4/20)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_VERSHOOT, FBF_DONPACHI,
 	NULL, ddpsdojRomInfo, ddpsdojRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,
@@ -1462,7 +1513,7 @@ struct BurnDriver BurnDrvsdojak = {
 };
 
 
-// Akai Katana (2010/ 8/13 MASTER VER.)
+// Akai Katana (Japan, 2010/ 8/13 MASTER VER.)
 
 static struct BurnRomInfo akatanaRomDesc[] = {
 	{ "u4",				0x0400000, 0x613fd380, 1 | BRF_PRG | BRF_ESS }, //  0 SH3 Code
@@ -1478,8 +1529,8 @@ STD_ROM_FN(akatana)
 
 struct BurnDriver BurnDrvAkatana = {
 	"akatana", NULL, NULL, NULL, "2010",
-	"Akai Katana (2010/ 8/13 MASTER VER.)\0", NULL, "Cave", "CA021",
-	L"Akai Katana\0\u8d64\u3044\u5200 (2010/ 8/13 MASTER VER.)\0", NULL, NULL, NULL,
+	"Akai Katana (Japan, 2010/ 8/13 MASTER VER.)\0", NULL, "Cave", "CA021",
+	L"Akai Katana\0\u8d64\u3044\u5200 (Japan, 2010/ 8/13 MASTER VER.)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_HISCORE_SUPPORTED, 2, HARDWARE_CAVE_CV1000, GBF_HORSHOOT, 0,
 	NULL, akatanaRomInfo, akatanaRomName, NULL, NULL, NULL, NULL, Cv1kInputInfo, Cv1kDIPInfo,
 	DrvInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x10000,

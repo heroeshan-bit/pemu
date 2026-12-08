@@ -941,7 +941,7 @@ static void draw_pixel_line(clip_struct clip, UINT16 *pDest, UINT8 *pPri, UINT16
 
 	for (INT32 x = clip.nMinx; x < clip.nMaxx; x += 2)
 	{
-		UINT16 data = *pSource++;
+		UINT16 data = BURN_ENDIAN_SWAP_INT16(*pSource++);
 		pPri[x + 0] = 0xff;
 		pPri[x + 1] = 0xff;
 		if (x >= clip.nMinx && x < clip.nMaxx)
@@ -1886,7 +1886,7 @@ static struct BurnRomInfo emeraldajdRomDesc[] = {
 	{ "em1-ep0ld.6c",			0x080000, 0x988eb1cb, 1 | BRF_PRG | BRF_ESS }, //  0 68K Code
 	{ "em1-ep0ud.6f",			0x080000, 0x6a169b8c, 1 | BRF_PRG | BRF_ESS }, //  1
 	{ "em1-ep1l.7c",			0x080000, 0x373c1c59, 1 | BRF_PRG | BRF_ESS }, //  2
-	{ "em1-ep1u.7c",			0x080000, 0x4e969152, 1 | BRF_PRG | BRF_ESS }, //  3
+	{ "em1-ep1u.7f",			0x080000, 0x4e969152, 1 | BRF_PRG | BRF_ESS }, //  3
 };
 
 STDROMPICKEXT(emeraldajd, emeraldajd, namcoc69)

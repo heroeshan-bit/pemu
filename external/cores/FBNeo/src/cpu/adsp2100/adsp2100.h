@@ -55,6 +55,12 @@ UINT32 adsp21xx_read_dword_32le(UINT32 address);
 void adsp21xx_data_write_word_16le(UINT32 address, UINT16 data);
 void adsp21xx_write_dword_32le(UINT32 address, UINT32 data);
 
+// program read map (256 pages of 0x100 words): a value below ADSP2100_MAXHANDLER is a handler index
+#define ADSP2100_MAXHANDLER	10
+extern UINT8 **adsp21xx_prg_map;
+// data map: 256 read pages of 0x100 words, then 256 write pages
+extern UINT8 **adsp21xx_data_map;
+
 /***************************************************************************
     PUBLIC FUNCTIONS
 ***************************************************************************/
@@ -159,7 +165,8 @@ void adsp2115_load_boot_data(UINT8 *srcdata, UINT32 *dstdata);
 #define ADSP2181_TIMER		5		/* internal timer IRQ */
 #define ADSP2181_IRQE		6		/* IRQE */
 #define ADSP2181_IRQL1		7		/* IRQL1 */
-#define ADSP2181_IRQL2		8		/* IRQL2 */
+#define ADSP2181_IRQL2		8		/* IRQL2 (IRQL0 in the data sheet) */
+#define ADSP2181_BDMA		9		/* BDMA complete (Adsp2100SetIRQLine() only) */
 
 //CPU_GET_INFO( adsp2181 );
 //#define CPU_ADSP2181 CPU_GET_INFO_NAME( adsp2181 )

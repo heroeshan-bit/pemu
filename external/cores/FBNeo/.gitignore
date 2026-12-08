@@ -24,3 +24,15 @@ nvram
 *.nvr
 config/*
 fbneo.dat
+fbneo_headless.dylib
+
+# libretro
+/.github
+*.so
+*.o
+*.d
+src/burner/libretro/ctvmake
+src/burner/libretro/m68kmake
+src/burner/libretro/pgmspritecreate
+!gamelist.txt
+!src/dep/generated/

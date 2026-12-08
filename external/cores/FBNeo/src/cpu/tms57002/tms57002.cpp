@@ -4,25 +4,42 @@
 
     tms57002.cpp
 
-    TMS57002 "DASP" emulator, adapted for FB Neo.
+    TMS57002 "DASP" emulator.
 
 ***************************************************************************/
 
 #include "burnint.h"
 #include "tms57002.h"
-#include <string.h>
+#include <algorithm>
+
+typedef tms57002_device::u8 u8; typedef tms57002_device::u16 u16; typedef tms57002_device::u32 u32; typedef tms57002_device::u64 u64;
+typedef tms57002_device::s8 s8; typedef tms57002_device::s16 s16; typedef tms57002_device::s32 s32; typedef tms57002_device::s64 s64;
 
 tms57002_device::tms57002_device()
 {
-	memset(this, 0, sizeof(*this));
+	xdata = NULL;
+	xmask = 0;
+	m_empty_callback = NULL;
+	icount = 0;
+	macc = macc_read = macc_write = 0;
+	st0 = st1 = 0;
 	sti = S_IDLE;
-}
-
-void tms57002_device::init(UINT8 *ram)
-{
-	data_ram = ram;
-	sti = S_IDLE;
-	reset();
+	txrd = 0;
+	memset(pgm, 0, sizeof(pgm));
+	memset(cmem, 0, sizeof(cmem));
+	memset(dmem0, 0, sizeof(dmem0));
+	memset(dmem1, 0, sizeof(dmem1));
+	memset(si, 0, sizeof(si));
+	memset(so, 0, sizeof(so));
+	memset(update, 0, sizeof(update));
+	memset(host, 0, sizeof(host));
+	aacc = xoa = xba = xwr = xrd = creg = 0;
+	pc = hpc = ca = id = ba0 = ba1 = rptc = rptc_next = sa = 0;
+	xm_adr = 0;
+	hidx = allow_update = 0;
+	update_counter_head = update_counter_tail = 0;
+	unsupported_inst_warning = 0;
+	memset(&cache, 0, sizeof(cache));
 }
 
 void tms57002_device::pload_w(int state)
@@ -115,7 +132,7 @@ void tms57002_device::data_w(u8 data)
 				sti = (sti & ~SU_MASK) | SU_PRG;
 				break;
 			case SU_PRG:
-				program_ram[pc++] = val;
+				pgm[pc++] = val;
 				update_pc0();
 				break;
 			}
@@ -198,9 +215,10 @@ int tms57002_device::empty_r()
 
 void tms57002_device::update_empty()
 {
+	if (m_empty_callback) m_empty_callback(update_counter_head == update_counter_tail);
 }
 
-void tms57002_device::sync_w(int state)
+void tms57002_device::sync_w(int /*state*/)
 {
 	if (sti & (IN_PLOAD /*| IN_CLOAD*/))
 		return;
@@ -244,7 +262,7 @@ void tms57002_device::xm_init()
 inline void tms57002_device::xm_step_read()
 {
 	u32 adr = xm_adr;
-	u8 v = data_ram[adr & 0xfffff];
+	u8 v = xdata[adr & xmask];
 	int done;
 	if (st0 & ST0_WORD)
 	{
@@ -325,7 +343,7 @@ inline void tms57002_device::xm_step_write()
 			done = off == 8;
 		}
 	}
-	data_ram[adr & 0xfffff] = v;
+	xdata[adr & xmask] = v;
 	if (done)
 	{
 		sti &= ~S_WRITE;
@@ -665,7 +683,7 @@ s64 tms57002_device::check_macc_overflow_3s()
 	return macc_read;
 }
 
-u32 tms57002_device::get_cmem(u8 addr)
+inline u32 tms57002_device::get_cmem(u8 addr)
 {
 	if (sa == addr && update_counter_head != update_counter_tail)
 		sti |= S_UPDATE;
@@ -738,15 +756,15 @@ void tms57002_device::decode_one(u32 opcode, cstate *cs, void (tms57002_device::
 	add_one(cs, op, opcode & 0xff);
 }
 
-s16 tms57002_device::get_hash(u8 adr, u32 st1, s16 *pnode)
+s16 tms57002_device::get_hash(u8 adr, u32 s1, s16 *pnode)
 {
 	s16 hnode;
-	st1 &= ST1_CACHE;
+	s1 &= ST1_CACHE;
 	*pnode = -1;
 	hnode = cache.hashbase[adr];
 	while(hnode != -1)
 	{
-		if (cache.hashnode[hnode].st1 == st1)
+		if (cache.hashnode[hnode].st1 == s1)
 			return cache.hashnode[hnode].ipc;
 		*pnode = hnode;
 		hnode = cache.hashnode[hnode].next;
@@ -754,10 +772,10 @@ s16 tms57002_device::get_hash(u8 adr, u32 st1, s16 *pnode)
 	return -1;
 }
 
-s16 tms57002_device::get_hashnode(u8 adr, u32 st1, s16 pnode)
+s16 tms57002_device::get_hashnode(u8 adr, u32 s1, s16 pnode)
 {
 	s16 hnode = cache.hused++;
-	cache.hashnode[hnode].st1 = st1 & ST1_CACHE;
+	cache.hashnode[hnode].st1 = s1 & ST1_CACHE;
 	cache.hashnode[hnode].ipc = -1;
 	cache.hashnode[hnode].next = -1;
 	if (pnode == -1)
@@ -790,7 +808,7 @@ int tms57002_device::decode_get_pc()
 	for (;;)
 	{
 		s16 ipc;
-		u32 opcode = program_ram[adr];
+		u32 opcode = pgm[adr & 0xff];
 
 		cs.inc = 0;
 
@@ -819,15 +837,23 @@ int tms57002_device::decode_get_pc()
 	return cache.hashnode[res].ipc;
 }
 
-void tms57002_device::execute_run(INT32 cycles)
-{
-	icount = cycles;
-	int ipc = -1;
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"	// (labels as values)
+#endif
 
-	while(icount > 0 && !(sti & (S_IDLE | IN_PLOAD /*| IN_CLOAD*/)))
+void tms57002_device::execute_run(int nCycles)
+{
+	int cycles = nCycles;	// (locals in the hot loop)
+	u32 rpt = rptc;
+	int ipc = -1;
+	u32 c, d;	// (scratch for the instructions)
+	s64 r;
+	(void)c; (void)d; (void)r;
+
+	while(cycles > 0 && !(sti & (S_IDLE | IN_PLOAD /*| IN_CLOAD*/)))
 	{
 		int iipc;
-
 
 		if (ipc == -1)
 			ipc = decode_get_pc();
@@ -845,6 +871,46 @@ void tms57002_device::execute_run(INT32 cycles)
 		macc_read = macc_write;
 		macc_write = macc;
 
+#if defined(__GNUC__)
+		// threaded dispatch: one indirect jump per decoded micro-op (GCC / clang)
+		{
+			static const void *const optbl[] = {
+				&&op_0, &&op_1, &&op_2, &&op_3,
+#define CINTRPTABLE
+#include "tms57002.hxx"
+#undef CINTRPTABLE
+				&&op_bad
+			};
+			const icd *i;
+
+#define TMS_NEXT_ICD	do { i = cache.inst + ipc; ipc = i->next; goto *optbl[i->op]; } while (0)
+
+		next_icd:
+			TMS_NEXT_ICD;
+
+		op_0:
+			goto inst;
+		op_1:
+			++ca;
+			goto inst;
+		op_2:
+			++id;
+			goto inst;
+		op_3:
+			++ca, ++id;
+			goto inst;
+
+#define CINTRPGOTO
+#include "tms57002.hxx"
+#undef CINTRPGOTO
+
+		op_bad:
+			/* "Unhandled opcode in tms57002_execute\n" */
+			TMS_NEXT_ICD;
+
+#undef TMS_NEXT_ICD
+		}
+#else
 		for (;;)
 		{
 			const icd *i = cache.inst + ipc;
@@ -867,21 +933,21 @@ void tms57002_device::execute_run(INT32 cycles)
 				++ca, ++id;
 				goto inst;
 
-#define CINTRPSWITCH
+#define CINTRPINLINE
 #include "tms57002.hxx"
-#undef CINTRPSWITCH
+#undef CINTRPINLINE
 
 			default:
-				bprintf(PRINT_ERROR, _T("Unhandled opcode in tms57002_execute\n"));
-				goto inst;
+				/* "Unhandled opcode in tms57002_execute\n" */ break;
 			}
 		}
+#endif
 	inst:
-		icount--;
+		cycles--;
 
-		if (rptc)
+		if (rpt)
 		{
-			rptc--;
+			rpt--;
 			ipc = iipc;
 		}
 		else if (sti & S_BRANCH)
@@ -897,80 +963,43 @@ void tms57002_device::execute_run(INT32 cycles)
 
 		if (rptc_next)
 		{
-			rptc = rptc_next;
+			rpt = rptc_next;
 			rptc_next = 0;
 		}
 	}
 
-	if (icount > 0)
-		icount = 0;
+	rptc = rpt;
+	icount = 0;
 }
 
-void tms57002_device::process_sample(const INT16 *input, INT16 *output, INT32 cycles)
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+void tms57002_device::sample(const s32 *in, s32 *out)
 {
-	INT32 in_scale = (st0 & ST0_SIM) ? 256 : 1;
-
-	for (INT32 i = 0; i < 4; i++) {
-		si[i] = (INT32(input[i]) * in_scale) & 0xffffff;
-	}
-
-	for (INT32 i = 0; i < 4; i++) {
-		INT32 sample = INT32(so[i] << 8) >> 16;
-		output[i] = BURN_SND_CLIP(sample);
+	const int scale = (st0 & ST0_SIM) ? 256 : 1;
+	for (int n = 0; n < 4; n++) {
+		si[n] = (u32)(in[n] * scale) & 0xffffff;
+		out[n] = (s32)(so[n] << 8);
 	}
 
 	sync_w(1);
-	execute_run(cycles);
 }
 
-void tms57002_device::scan(INT32 nAction)
+void tms57002_device::scan(int nAction)
 {
-	if ((nAction & ACB_DRIVER_DATA) == 0) {
-		return;
-	}
+	SCAN_VAR(macc); SCAN_VAR(macc_read); SCAN_VAR(macc_write);
+	SCAN_VAR(cmem); SCAN_VAR(dmem0); SCAN_VAR(dmem1); SCAN_VAR(update);
+	SCAN_VAR(si); SCAN_VAR(so);
+	SCAN_VAR(st0); SCAN_VAR(st1); SCAN_VAR(sti); SCAN_VAR(aacc); SCAN_VAR(xoa); SCAN_VAR(xba);
+	SCAN_VAR(xwr); SCAN_VAR(xrd); SCAN_VAR(txrd); SCAN_VAR(creg);
+	SCAN_VAR(pc); SCAN_VAR(ca); SCAN_VAR(id); SCAN_VAR(ba0); SCAN_VAR(ba1);
+	SCAN_VAR(rptc); SCAN_VAR(rptc_next); SCAN_VAR(sa);
+	SCAN_VAR(xm_adr); SCAN_VAR(host); SCAN_VAR(hidx);
+	SCAN_VAR(update_counter_head); SCAN_VAR(update_counter_tail); SCAN_VAR(allow_update);
+	SCAN_VAR(pgm);
 
-	SCAN_VAR(macc);
-	SCAN_VAR(macc_read);
-	SCAN_VAR(macc_write);
-	SCAN_VAR(cmem);
-	SCAN_VAR(dmem0);
-	SCAN_VAR(dmem1);
-	SCAN_VAR(si);
-	SCAN_VAR(so);
-	SCAN_VAR(st0);
-	SCAN_VAR(st1);
-	SCAN_VAR(sti);
-	SCAN_VAR(aacc);
-	SCAN_VAR(xoa);
-	SCAN_VAR(xba);
-	SCAN_VAR(xwr);
-	SCAN_VAR(xrd);
-	SCAN_VAR(txrd);
-	SCAN_VAR(creg);
-	SCAN_VAR(pc);
-	SCAN_VAR(hpc);
-	SCAN_VAR(ca);
-	SCAN_VAR(id);
-	SCAN_VAR(ba0);
-	SCAN_VAR(ba1);
-	SCAN_VAR(rptc);
-	SCAN_VAR(rptc_next);
-	SCAN_VAR(sa);
-	SCAN_VAR(xm_adr);
-	SCAN_VAR(host);
-	SCAN_VAR(hidx);
-	SCAN_VAR(allow_update);
-	SCAN_VAR(update);
-	SCAN_VAR(update_counter_head);
-	SCAN_VAR(update_counter_tail);
-	SCAN_VAR(program_ram);
-	SCAN_VAR(icount);
-	SCAN_VAR(unsupported_inst_warning);
-
-	if (nAction & ACB_WRITE) {
-		cache_flush();
-		update_dready();
-		update_pc0();
-		update_empty();
-	}
+	if (nAction & ACB_WRITE) cache_flush();
 }

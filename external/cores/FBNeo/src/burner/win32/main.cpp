@@ -854,7 +854,7 @@ static int AppInit()
 		VidSelect(nVidSelect);
 	}
 
-	hAccel = LoadAccelerators(hAppInst, MAKEINTRESOURCE(IDR_ACCELERATOR));
+	HotkeysApply();												// Build the accelerator table from the (configurable) emulator hotkeys
 
 	// nExport:
 	// -1 Error
@@ -1183,133 +1183,15 @@ int ProcessCmdLine()
 			write_datfile(DAT_ASTROHOME_ONLY, stdout);
 			return 1;
 		}
-
-// Add Codes (DsNo)
-		if (_tcscmp(szName, _T("-listinfocapcom")) == 0) {
-			write_datfile(DAT_CAPCOM_ONLY, stdout);
+		if (_tcscmp(szName, _T("-listinfoatari2600only")) == 0) {
+			write_datfile(DAT_ATARI2600_ONLY, stdout);
 			return 1;
 		}
 
-		if (_tcscmp(szName, _T("-listinfocps1")) == 0) {
-			write_datfile(DAT_CPS1_ONLY, stdout);
+		if (_tcscmp(szName, _T("-listinfo32xonly")) == 0) {
+			write_datfile(DAT_32X_ONLY, stdout);
 			return 1;
 		}
-
-		if (_tcscmp(szName, _T("-listinfocps2")) == 0) {
-			write_datfile(DAT_CPS2_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfocps3")) == 0) {
-			write_datfile(DAT_CPS3_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfocave")) == 0) {
-			write_datfile(DAT_CAVE_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfodataeast")) == 0) {
-			write_datfile(DAT_DATAEAST_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfogalaxian")) == 0) {
-			write_datfile(DAT_GALAXIAN_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfoirem")) == 0) {
-			write_datfile(DAT_IREM_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfokaneko")) == 0) {
-			write_datfile(DAT_KANEKO_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfokonami")) == 0) {
-			write_datfile(DAT_KONAMI_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfomidway")) == 0) {
-			write_datfile(DAT_MIDWAY_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfopacman")) == 0) {
-			write_datfile(DAT_PACMAN_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfopgm")) == 0) {
-			write_datfile(DAT_PGM_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfopsikyo")) == 0) {
-			write_datfile(DAT_PSIKYO_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfosega")) == 0) {
-			write_datfile(DAT_SEGA_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfoseta")) == 0) {
-			write_datfile(DAT_SETA_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfotaito")) == 0) {
-			write_datfile(DAT_TAITO_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfotechnos")) == 0) {
-			write_datfile(DAT_TECHNOS_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfotoaplan")) == 0) {
-			write_datfile(DAT_TOAPLAN_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfopre90s")) == 0) {
-			write_datfile(DAT_PRE90S_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfopost90s")) == 0) {
-			write_datfile(DAT_POST90S_ONLY, stdout);
-			return 1;
-		}
-
-		if (_tcscmp(szName, _T("-listinfodefault")) == 0 ||
-			_tcscmp(szName, _T("-listxmldefault"))  == 0) {
-			TCHAR szDirPath[MAX_PATH] = { 0 };
-			INT32 nExport = ParseExportPath(szCmdLine, szDirPath, NULL);
-			switch (nExport) {
-				case 0:
-					CreateDefaultDatfilesWindows();
-					break;
-				case 1:
-					CreateDefaultDatfilesWindows(true);
-					break;
-				case 2:
-					CreateDefaultDatfilesWindows(true, szDirPath);
-					break;
-				default:
-					break;
-			}
-			return 1;
-		}
-// Add Codes (DsNo)
 
 		if (_tcscmp(szName, _T("-listinfoall")) == 0 ||
 			_tcscmp(szName, _T("-listxmlall"))  == 0) {
@@ -1438,7 +1320,7 @@ int ProcessCmdLine()
 
 			for (i = 0; i < nBurnDrvCount; i++) {
 				nBurnDrvActive = i;
-				if ((_tcscmp(BurnDrvGetText(DRV_NAME), szName) == 0) && (!(BurnDrvGetFlags() & BDF_BOARDROM))) {
+				if ((_tcscmp(BurnDrvGetText(DRV_NAME), szName) == 0) && (!(BurnDrvGetFlags() & BDF_BOARDROM) || BurnerDrvIsCDSystem())) {
 					TCHAR* szSub = _tcsstr(szCmdLine, _T("-sub"));	// Handling -sub additional parameters
 					if (szSub) {									// With -sub parameters
 						szSub += _tcslen(_T("-sub"));				// The parameter does not contain the identifier itself
@@ -1586,6 +1468,8 @@ static void CreateSupportFolders()
 		{_T("support/history/")},
 		{_T("support/lua/")},
 		{_T("support/shaders/")},
+		{_T("support/bezel/")},
+		{_T("support/artwork/")},
 		{_T("cdiso/")},
 		// rom directories
 		{_T("roms/arcade/")},
@@ -1606,6 +1490,8 @@ static void CreateSupportFolders()
 		{_T("roms/ngp/")},
 		{_T("roms/channelf/")},
 		{_T("roms/astrocade/")},
+		{_T("roms/atari2600/")},
+		{_T("roms/32x/")},
 		{_T("roms/romdata/")},
 		{_T("\0")} // END of list
 	};

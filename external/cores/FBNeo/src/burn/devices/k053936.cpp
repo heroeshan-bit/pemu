@@ -85,8 +85,6 @@ void K053936Exit()
 		K053936Wrap[i] = 0;
 		K053936Offset[i][0] = K053936Offset[i][1] = 0;
 	}
-
-	K053936SetRenderTarget(NULL, NULL, NULL);
 }
 
 void K053936PredrawTiles3(INT32 chip, UINT8 *gfx, INT32 tile_size_x, INT32 tile_size_y, INT32 transparent)
@@ -145,14 +143,10 @@ void K053936PredrawTiles2(INT32 chip, UINT8 *gfx)
 {
 	UINT16 *ram = (UINT16*)ramptr[chip];
 	UINT16 *buf = (UINT16*)rambuf[chip];
-	UINT32 *ram32 = (UINT32*)ram;
-	UINT32 *buf32 = (UINT32*)buf;
 
 	for (INT32 i = 0; i < (nWidth[chip] / 16) * (nHeight[chip] / 16); i++)
 	{
-		UINT32 tiledata = ram32[i];
-
-		if (tiledata != buf32[i])
+		if (ram[(i*2)+0] != buf[(i*2)+0] || ram[(i*2)+1] != buf[(i*2)+1]) 
 		{
 			INT32 sx = (i % (nWidth[chip]/16)) * 16;
 			INT32 sy = i / (nWidth[chip]/16) * 16;
@@ -167,23 +161,27 @@ void K053936PredrawTiles2(INT32 chip, UINT8 *gfx)
 				pTileCallback0(i, ram, &code, &color, &sx, &sy, &flipx, &flipy);
 			}
 
-			INT32 flip = 0;
-			if (flipx) flip  = 0x0f;
-			if (flipy) flip |= 0xf0;
-
-			UINT8 *src = gfx + (code * 16 * 16);
-			UINT16 *dst = tscreen[chip] + (sy * nWidth[chip]) + sx;
-
-			for (INT32 y = 0; y < 16; y++) {
-				for (INT32 x = 0; x < 16; x++) {
-					INT32 pxl = src[((y << 4) | x) ^ flip];
-					if (pxl == 0) pxl |= 0x8000;
-					dst[x] = pxl | color;
+			// draw tile
+			{
+				INT32 flip = 0;
+				if (flipx) flip  = 0x0f;
+				if (flipy) flip |= 0xf0;
+			
+				UINT8 *src = gfx + (code * 16 * 16);
+				UINT16 *dst = tscreen[chip] + (sy * nWidth[chip]) + sx;
+	
+				for (INT32 y = 0; y < 16; y++) {
+					for (INT32 x = 0; x < 16; x++) {
+						INT32 pxl = src[((y << 4) | x) ^ flip];
+						if (pxl == 0) pxl |= 0x8000;
+						dst[x] = (pxl | color);
+					}
+					dst += nWidth[chip];
 				}
-				dst += nWidth[chip];
 			}
 		}
-		buf32[i] = tiledata;
+		buf[(i*2)+0] = ram[(i*2)+0];
+		buf[(i*2)+1] = ram[(i*2)+1];
 	}
 }
 
@@ -244,16 +242,14 @@ static inline void copy_roz32(INT32 chip, INT32 minx, INT32 maxx, INT32 miny, IN
 	{
 		INT32 scrollx = startx >> 16;
 		INT32 scrolly = starty >> 16;
-		INT32 hmask = nHeight[chip] - 1;
-		INT32 wmask = nWidth[chip] - 1;
 
 		for (INT32 sy = 0; sy < nScreenHeight; sy++) {
 			UINT8  *pri = k053936_priority_bitmap + (sy * nScreenWidth);
-			UINT16 *src = tscreen[chip] + (((scrolly + sy) & hmask) * nWidth[chip]);
+			UINT16 *src = tscreen[chip] + (((scrolly + sy) % nHeight[chip]) * nWidth[chip]);
 			UINT32 *dst = k053936_bitmap32 + (sy * nScreenWidth);
 
 			for (INT32 sx = 0; sx < nScreenWidth; sx++) {
-				INT32 pxl = src[(scrollx + sx) & wmask];
+				INT32 pxl = src[(scrollx+sx)%nWidth[chip]];
 				if ((pxl & 0x8000)!=0 && transp) continue;
 
 				dst[sx] = k053936_palette32[pxl & 0x7fff];
@@ -271,17 +267,15 @@ static inline void copy_roz32(INT32 chip, INT32 minx, INT32 maxx, INT32 miny, IN
 	INT32 width = nWidth[chip];
 	INT32 hmask = nHeight[chip] - 1;
 	INT32 wmask = nWidth[chip] - 1;
-	INT32 row_advance = nScreenWidth - (maxx - minx);
 
 	INT32 wrap = K053936Wrap[chip];
 	
-	dst += (miny * nScreenWidth) + minx;
-	pri += (miny * nScreenWidth) + minx;
+	dst += maxx * miny; // right?
 	
-	for (INT32 sy = miny; sy < maxy; sy++, startx+=incyx, starty+=incyy, dst+=row_advance, pri+=row_advance)
+	for (INT32 sy = miny; sy < maxy; sy++, startx+=incyx, starty+=incyy)
 	{
-		UINT32 cx = startx + (minx * incxx);
-		UINT32 cy = starty + (minx * incxy);
+		UINT32 cx = startx;
+		UINT32 cy = starty;
 
 		if (transp) {
 			if (wrap) {
@@ -298,9 +292,9 @@ static inline void copy_roz32(INT32 chip, INT32 minx, INT32 maxx, INT32 miny, IN
 				for (INT32 x = minx; x < maxx; x++, cx+=incxx, cy+=incxy, dst++, pri++)
 				{
 					INT32 yy = cy >> 16;
-					if ((UINT32)yy > (UINT32)hmask) continue;
+					if (yy > hmask || yy < 0) continue;
 					INT32 xx = cx >> 16;
-					if ((UINT32)xx > (UINT32)wmask) continue;
+					if (xx > wmask || xx < 0) continue;
 
 					INT32 pxl = src[(yy * width) + xx];
 
@@ -319,9 +313,9 @@ static inline void copy_roz32(INT32 chip, INT32 minx, INT32 maxx, INT32 miny, IN
 			} else {
 				for (INT32 x = minx; x < maxx; x++, cx+=incxx, cy+=incxy, dst++, pri++) {
 					INT32 yy = cy >> 16;
-					if ((UINT32)yy > (UINT32)hmask) continue;
+					if (yy > hmask || yy < 0) continue;
 					INT32 xx = cx >> 16;
-					if ((UINT32)xx > (UINT32)wmask) continue;
+					if (xx > wmask || xx < 0) continue;
 
 					*dst = pal[src[(yy * width) + xx] & 0x7fff];
 					*pri = priority;
@@ -341,17 +335,15 @@ static inline void copy_roz16(INT32 chip, INT32 minx, INT32 maxx, INT32 miny, IN
 	{
 		INT32 scrollx = startx >> 16;
 		INT32 scrolly = starty >> 16;
-		INT32 hmask = clip_maxy - 1;
-		INT32 wmask = clip_maxx - 1;
 
 		for (INT32 sy = 0; sy < nScreenHeight; sy++) {
 			UINT8  *pri = pPrioDraw + (sy * nScreenWidth);
-			UINT16 *src = BurnBitmapGetBitmap(1) + (((scrolly + sy) & hmask) * clip_maxx);
+			UINT16 *src = BurnBitmapGetBitmap(1) + (((scrolly + sy) % clip_maxy) * clip_maxx);
 			UINT16 *dst = pTransDraw + (sy * nScreenWidth);
 
 			for (INT32 sx = 0; sx < nScreenWidth; sx++) {
-				INT32 pxl = src[(scrollx + sx) & wmask];
-				if (transp_mask && ((pxl & transp_mask) == transp)) continue;
+				INT32 pxl = src[(scrollx+sx)%clip_maxx];
+				if ((pxl & transp_mask) == transp) continue;
 
 				dst[sx] = pxl;
 				pri[sx] = priority;
@@ -367,17 +359,15 @@ static inline void copy_roz16(INT32 chip, INT32 minx, INT32 maxx, INT32 miny, IN
 	INT32 width = clip_maxx;
 	INT32 hmask = clip_maxy - 1;
 	INT32 wmask = clip_maxx - 1;
-	INT32 row_advance = nScreenWidth - (maxx - minx);
 
 	INT32 wrap = K053936Wrap[chip];
 	
-	dst += (miny * nScreenWidth) + minx;
-	pri += (miny * nScreenWidth) + minx;
+	dst += maxx * miny; // right?
 
-	for (INT32 sy = miny; sy < maxy; sy++, startx+=incyx, starty+=incyy, dst+=row_advance, pri+=row_advance)
+	for (INT32 sy = miny; sy < maxy; sy++, startx+=incyx, starty+=incyy)
 	{
-		UINT32 cx = startx + (minx * incxx);
-		UINT32 cy = starty + (minx * incxy);
+		UINT32 cx = startx;
+		UINT32 cy = starty;
 
 		if (transp_mask) {
 			if (wrap) {
@@ -394,9 +384,9 @@ static inline void copy_roz16(INT32 chip, INT32 minx, INT32 maxx, INT32 miny, IN
 				for (INT32 x = minx; x < maxx; x++, cx+=incxx, cy+=incxy, dst++, pri++)
 				{
 					INT32 yy = cy >> 16;
-					if ((UINT32)yy > (UINT32)hmask) continue;
+					if (yy > hmask || yy < 0) continue;
 					INT32 xx = cx >> 16;
-					if ((UINT32)xx > (UINT32)wmask) continue;
+					if (xx > wmask || xx < 0) continue;
 
 					INT32 pxl = src[(yy * width) + xx];
 
@@ -415,9 +405,9 @@ static inline void copy_roz16(INT32 chip, INT32 minx, INT32 maxx, INT32 miny, IN
 			} else {
 				for (INT32 x = minx; x < maxx; x++, cx+=incxx, cy+=incxy, dst++, pri++) {
 					INT32 yy = cy >> 16;
-					if ((UINT32)yy > (UINT32)hmask) continue;
+					if (yy > hmask || yy < 0) continue;
 					INT32 xx = cx >> 16;
-					if ((UINT32)xx > (UINT32)wmask) continue;
+					if (xx > wmask || xx < 0) continue;
 
 					*dst = src[(yy * width) + xx] & 0x7fff;
 					*pri = priority;
@@ -432,8 +422,7 @@ void K053936Draw(INT32 chip, UINT16 *ctrl, UINT16 *linectrl, INT32 flags)
 	INT32 transp = flags & 0xff;
 	INT32 priority = (flags >> 8) & 0xff;
 	INT32 transp_mask = (flags >> 16) & 0xff;
-	INT32 is_16bit_indexed = flags & K053936_DRAW_16BIT;
-	INT32 clip_enabled = flags & K053936_DRAW_CLIP;
+	INT32 is_16bit_indexed = flags & (1 << 24);
 
 	if ((BURN_ENDIAN_SWAP_INT16(ctrl[0x07]) & 0x0040) && linectrl)
 	{
@@ -443,18 +432,18 @@ void K053936Draw(INT32 chip, UINT16 *ctrl, UINT16 *linectrl, INT32 flags)
 		
 		INT32 clip_minx = 0, clip_maxx = 0;
 
-		// Racin' Force reaches this path when hardware clipping is enabled and
-		// sets a maximum y value of 13, causing nothing to be drawn.
+		// Racin' Force will get to here if glfgreat_hack is enabled, and it ends
+		// up setting a maximum y value of '13', thus causing nothing to be drawn.
 		// It looks like the roz output should be flipped somehow as it seems to be
 		// displaying the wrong areas of the tilemap and is rendered upside down,
 		// although due to the additional post-processing the voxel renderer performs
 		// it's difficult to know what the output SHOULD be.  (hold W in Racin' Force
 		// to see the chip output)
 
-		if (((BURN_ENDIAN_SWAP_INT16(ctrl[0x07]) & 0x0002) && BURN_ENDIAN_SWAP_INT16(ctrl[0x09])) && clip_enabled)
+		if (((BURN_ENDIAN_SWAP_INT16(ctrl[0x07]) & 0x0002) && BURN_ENDIAN_SWAP_INT16(ctrl[0x09])) && (glfgreat_mode)) /* wrong, but fixes glfgreat */
 		{
 			clip_minx = BURN_ENDIAN_SWAP_INT16(ctrl[0x08]) + K053936Offset[chip][0] + 2;
-			clip_maxx = BURN_ENDIAN_SWAP_INT16(ctrl[0x09]) + K053936Offset[chip][0] + 2;
+			clip_maxx = BURN_ENDIAN_SWAP_INT16(ctrl[0x09]) + K053936Offset[chip][0] + 2 - 1;
 			if (clip_minx < 0)
 				clip_minx = 0;
 			if (clip_maxx >= nScreenWidth)
@@ -463,7 +452,7 @@ void K053936Draw(INT32 chip, UINT16 *ctrl, UINT16 *linectrl, INT32 flags)
 			y = BURN_ENDIAN_SWAP_INT16(ctrl[0x0a]) + K053936Offset[chip][1] - 2;
 			if (y < 0)
 				y = 0;
-			maxy = BURN_ENDIAN_SWAP_INT16(ctrl[0x0b]) + K053936Offset[chip][1] - 2;
+			maxy = BURN_ENDIAN_SWAP_INT16(ctrl[0x0b]) + K053936Offset[chip][1] - 2 - 1;
 			if (maxy >= nScreenHeight)
 				maxy = nScreenHeight;
 		}
@@ -566,12 +555,6 @@ static INT32 K053936_cliprect[2][4];
 static INT32 K053936_offset[2][2];
 static INT32 K053936_enable[2] = { 0, 0 };
 static INT32 K053936_color[2] = { 0, 0 };
-static INT32 K053936_gp_wrap[2] = { 1, 1 };
-static INT32 K053936_source_width[2] = { 0x2000, 0x2000 };
-static INT32 K053936_source_height[2] = { 0x2000, 0x2000 };
-static INT32 K053936_visible_offset[2][2];
-
-#define K053936GP_PALETTE_ENTRIES 0x2000
 UINT16 *m_k053936_0_ctrl_16 = NULL;
 UINT16 *m_k053936_0_linectrl_16 = NULL;
 UINT16 *m_k053936_0_ctrl = NULL;
@@ -588,18 +571,13 @@ void K053936GPExit()
 	K053936_clip_enabled[0] = K053936_clip_enabled[1] = 0;
 	K053936_enable[0] = K053936_enable[1] = 0;
 	K053936_color[0] = K053936_color[1] = 0;
-	K053936_gp_wrap[0] = K053936_gp_wrap[1] = 1;
-	K053936_source_width[0] = K053936_source_width[1] = 0x2000;
-	K053936_source_height[0] = K053936_source_height[1] = 0x2000;
 	memset(K053936_cliprect,0,sizeof(K053936_cliprect)); //2*4*sizeof(INT32));
 	memset(K053936_offset,0,sizeof(K053936_offset)); //2*2*sizeof(INT32));
-	memset(K053936_visible_offset,0,sizeof(K053936_visible_offset));
 	m_k053936_0_ctrl_16 = NULL;
 	m_k053936_0_linectrl_16 = NULL;
 	m_k053936_0_ctrl = NULL;
 	m_k053936_0_linectrl = NULL;
 	K053936_external_bitmap = NULL;
-	K053936SetRenderTarget(NULL, NULL, NULL);
 }
 
 static inline UINT32 alpha_blend(UINT32 d, UINT32 s, UINT32 p)
@@ -623,16 +601,6 @@ void K053936GP_enable(INT32 chip, INT32 enable)
 }
 
 void K053936GP_set_offset(INT32 chip, INT32 xoffs, INT32 yoffs) { K053936_offset[chip][0] = xoffs; K053936_offset[chip][1] = yoffs; }
-
-void K053936GP_set_visible_offset(INT32 chip, INT32 xoffs, INT32 yoffs) { K053936_visible_offset[chip][0] = xoffs; K053936_visible_offset[chip][1] = yoffs; }
-
-void K053936GP_wraparound_enable(INT32 chip, INT32 status) { K053936_gp_wrap[chip] = status; }
-
-void K053936GP_set_source_size(INT32 chip, INT32 width, INT32 height)
-{
-	K053936_source_width[chip] = width;
-	K053936_source_height[chip] = height;
-}
 
 void K053936GP_clip_enable(INT32 chip, INT32 status) { K053936_clip_enabled[chip] = status; }
 
@@ -700,9 +668,9 @@ static inline void K053936GP_copyroz32clip(INT32 chip, UINT16 *src_bitmap, INT32
 	pal_base = k053936_palette32;
 	cmask = colormask[tilebpp];
 
-	src_pitch = K053936_source_width[chip];
+	src_pitch = 0x2000;
 	src_base = src_bitmap;
-	src_size = K053936_source_width[chip] * K053936_source_height[chip];
+	src_size = 0x2000 * 0x2000;
 	dst_size = nScreenWidth * nScreenHeight;
 	dst_ptr = 0;//dst_base;
 	cy = starty;
@@ -720,16 +688,10 @@ static inline void K053936GP_copyroz32clip(INT32 chip, UINT16 *src_bitmap, INT32
 				INT32 srcy = (cy >> 16) & 0x1fff;
 				INT32 pixel;
 				INT32 offs;
+				offs = srcy * src_pitch + srcx;
 
 				cx += incxx;
 				cy += incxy;
-
-				if (K053936_gp_wrap[chip]) {
-					srcx &= K053936_source_width[chip] - 1;
-					srcy &= K053936_source_height[chip] - 1;
-				}
-
-				offs = srcy * src_pitch + srcx;
 
 				if (offs>=src_size||offs<0)
 					continue;
@@ -737,20 +699,16 @@ static inline void K053936GP_copyroz32clip(INT32 chip, UINT16 *src_bitmap, INT32
 				if (srcx < src_minx || srcx > src_maxx || srcy < src_miny || srcy > src_maxy)
 					continue;
 
-				pixel = src_base[offs] | color_base;
+				pixel = BURN_ENDIAN_SWAP_INT16(src_base[offs])|color_base;
 				if (!(pixel & cmask))
 					continue;
-				if (pixel >= K053936GP_PALETTE_ENTRIES)
-					continue;
 // this one below is borked.
-				INT32 dst_index = dst_ptr + ecx + dst_base2;
-				if ((UINT32)dst_index < (UINT32)dst_size) dst_base[dst_index] = alpha_blend(pal_base[pixel], dst_base[dst_index], alpha);
+				if ((dst_ptr+ecx+dst_base2)<dst_size) dst_base[dst_ptr+ecx+dst_base2] = alpha_blend(pal_base[pixel], dst_base[dst_ptr+ecx+dst_base2], alpha);
 
 				if (pixeldouble_output)
 				{
 					ecx++;
-					dst_index = dst_ptr + ecx + dst_base2;
-					if ((UINT32)dst_index < (UINT32)dst_size) dst_base[dst_index] = alpha_blend(pal_base[pixel], dst_base[dst_index], alpha);
+					if ((dst_ptr+ecx+dst_base2)<dst_size) dst_base[dst_ptr+ecx+dst_base2] = alpha_blend(pal_base[pixel], dst_base[dst_ptr+ecx+dst_base2], alpha);
 				}
 			}
 			while (++ecx < 0);
@@ -774,15 +732,10 @@ static inline void K053936GP_copyroz32clip(INT32 chip, UINT16 *src_bitmap, INT32
 				INT32 pixel;
 				INT32 offs;
 
+				offs = srcy * src_pitch + srcx;
+
 				cx += incxx;
 				cy += incxy;
-
-				if (K053936_gp_wrap[chip]) {
-					srcx &= K053936_source_width[chip] - 1;
-					srcy &= K053936_source_height[chip] - 1;
-				}
-
-				offs = srcy * src_pitch + srcx;
 
 				if (offs>=src_size||offs<0)
 					continue;
@@ -790,20 +743,16 @@ static inline void K053936GP_copyroz32clip(INT32 chip, UINT16 *src_bitmap, INT32
 				if (srcx < src_minx || srcx > src_maxx || srcy < src_miny || srcy > src_maxy)
 					continue;
 
-				pixel = src_base[offs] | color_base;
+				pixel = BURN_ENDIAN_SWAP_INT16(src_base[offs])|color_base;
 				if (!(pixel & cmask))
 					continue;
-				if (pixel >= K053936GP_PALETTE_ENTRIES)
-					continue;
 
-				INT32 dst_index = dst_ptr + ecx + dst_base2;
-				if ((UINT32)dst_index < (UINT32)dst_size) dst_base[dst_index] = pal_base[pixel];
+				if ((dst_ptr+ecx+dst_base2)<dst_size) dst_base[dst_ptr+ecx+dst_base2] = pal_base[pixel];
 
 				if (pixeldouble_output)
 				{
 					ecx++;
-					dst_index = dst_ptr + ecx + dst_base2;
-					if ((UINT32)dst_index < (UINT32)dst_size) dst_base[dst_index] = pal_base[pixel];
+					if ((dst_ptr+ecx+dst_base2)<dst_size) dst_base[dst_ptr+ecx+dst_base2] = pal_base[pixel];
 				}
 			}
 			while (++ecx < 0);
@@ -834,13 +783,12 @@ static void K053936GP_zoom_draw(INT32 chip, UINT16 *ctrl, UINT16 *linectrl, UINT
 
 	if (BURN_ENDIAN_SWAP_INT16(ctrl[0x07]) & 0x0040)    /* "super" mode */
 	{
-		y = my_clip[2];
+		y = 0; //cliprect.min_y;
 		maxy = my_clip[3];
 
 		while (y <= maxy)
 		{
-			INT32 visible_y = y + K053936_visible_offset[chip][1];
-			lineaddr = linectrl + ( ((visible_y - K053936_offset[chip][1]) & 0x1ff) << 2);
+			lineaddr = linectrl + ( ((y - K053936_offset[chip][1]) & 0x1ff) << 2);
 			my_clip[2] = my_clip[3] = y;
 
 			startx = (INT16)(BURN_ENDIAN_SWAP_INT16(lineaddr[0]) + BURN_ENDIAN_SWAP_INT16(ctrl[0x00])) << 8;
@@ -878,86 +826,8 @@ static void K053936GP_zoom_draw(INT32 chip, UINT16 *ctrl, UINT16 *linectrl, UINT
 		startx -= K053936_offset[chip][0] * incxx;
 		starty -= K053936_offset[chip][0] * incxy;
 
-		startx += K053936_visible_offset[chip][1] * incyx;
-		starty += K053936_visible_offset[chip][1] * incyy;
-		startx += K053936_visible_offset[chip][0] * incxx;
-		starty += K053936_visible_offset[chip][0] * incxy;
-
 		K053936GP_copyroz32clip(chip, src_bitmap, my_clip,
 				startx<<5, starty<<5, incxx<<5, incxy<<5, incyx<<5, incyy<<5,
-				tilebpp, blend, alpha, clip, pixeldouble_output);
-	}
-}
-
-static void K053936GP_zoom_draw_noswap(INT32 chip, UINT16 *ctrl, UINT16 *linectrl, UINT16 *src_bitmap,
-		INT32 tilebpp, INT32 blend, INT32 alpha, INT32 pixeldouble_output)
-{
-	UINT16 *lineaddr;
-
-	UINT32 startx, starty;
-	INT32 incxx, incxy, incyx, incyy, y, maxy, clip;
-
-	clip = K053936_clip_enabled[chip];
-
-	INT32 my_clip[4];
-	my_clip[0] = 0;
-	my_clip[1] = nScreenWidth - 1;
-	my_clip[2] = 0;
-	my_clip[3] = nScreenHeight - 1;
-
-	if (ctrl[0x07] & 0x0040)    /* "super" mode */
-	{
-		y = my_clip[2];
-		maxy = my_clip[3];
-
-		while (y <= maxy)
-		{
-			INT32 visible_y = y + K053936_visible_offset[chip][1];
-			lineaddr = linectrl + (((visible_y - K053936_offset[chip][1]) & 0x1ff) << 2);
-			my_clip[2] = my_clip[3] = y;
-
-			startx = (INT16)(lineaddr[0] + ctrl[0x00]) << 8;
-			starty = (INT16)(lineaddr[1] + ctrl[0x01]) << 8;
-			incxx  = (INT16)(lineaddr[2]);
-			incxy  = (INT16)(lineaddr[3]);
-
-			if (ctrl[0x06] & 0x8000) incxx <<= 8;
-			if (ctrl[0x06] & 0x0080) incxy <<= 8;
-
-			startx -= K053936_offset[chip][0] * incxx;
-			starty -= K053936_offset[chip][0] * incxy;
-
-			K053936GP_copyroz32clip(chip, src_bitmap, my_clip,
-					startx << 5, starty << 5, incxx << 5, incxy << 5, 0, 0,
-					tilebpp, blend, alpha, clip, pixeldouble_output);
-			y++;
-		}
-	}
-	else    /* "simple" mode */
-	{
-		startx = (INT16)(ctrl[0x00]) << 8;
-		starty = (INT16)(ctrl[0x01]) << 8;
-		incyx = (INT16)(ctrl[0x02]);
-		incyy = (INT16)(ctrl[0x03]);
-		incxx = (INT16)(ctrl[0x04]);
-		incxy = (INT16)(ctrl[0x05]);
-
-		if (ctrl[0x06] & 0x4000) { incyx <<= 8; incyy <<= 8; }
-		if (ctrl[0x06] & 0x0040) { incxx <<= 8; incxy <<= 8; }
-
-		startx -= K053936_offset[chip][1] * incyx;
-		starty -= K053936_offset[chip][1] * incyy;
-
-		startx -= K053936_offset[chip][0] * incxx;
-		starty -= K053936_offset[chip][0] * incxy;
-
-		startx += K053936_visible_offset[chip][1] * incyx;
-		starty += K053936_visible_offset[chip][1] * incyy;
-		startx += K053936_visible_offset[chip][0] * incxx;
-		starty += K053936_visible_offset[chip][0] * incxy;
-
-		K053936GP_copyroz32clip(chip, src_bitmap, my_clip,
-				startx << 5, starty << 5, incxx << 5, incxy << 5, incyx << 5, incyy << 5,
 				tilebpp, blend, alpha, clip, pixeldouble_output);
 	}
 }
@@ -968,18 +838,10 @@ void K053936GP_0_zoom_draw(UINT16 *bitmap, INT32 tilebpp, INT32 blend, INT32 alp
 
 	if (temp_m_k053936_0_ctrl_16)
 	{
-		K053936GP_zoom_draw_noswap(0,temp_m_k053936_0_ctrl_16,temp_m_k053936_0_linectrl_16,bitmap,tilebpp,blend,alpha, pixeldouble_output);
+		K053936GP_zoom_draw(0,temp_m_k053936_0_ctrl_16,temp_m_k053936_0_linectrl_16,bitmap,tilebpp,blend,alpha, pixeldouble_output);
 	}
 	else
 	{
 		K053936GP_zoom_draw(0,temp_m_k053936_0_ctrl,   temp_m_k053936_0_linectrl,   bitmap,tilebpp,blend,alpha, pixeldouble_output);
 	}
-}
-
-void K053936GP_0_zoom_draw_noswap(UINT16 *bitmap, INT32 tilebpp, INT32 blend, INT32 alpha, INT32 pixeldouble_output, UINT16 *ctrl, UINT16 *linectrl)
-{
-	if (K053936_enable[0] == 0) return;
-	if (ctrl == NULL || linectrl == NULL) return;
-
-	K053936GP_zoom_draw_noswap(0, ctrl, linectrl, bitmap, tilebpp, blend, alpha, pixeldouble_output);
 }

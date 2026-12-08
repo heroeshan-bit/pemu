@@ -39,14 +39,14 @@ INCLUDE_7Z_SUPPORT = 1
 INCLUDE_AVI_RECORDING = 1
 
 # Include LUA support (on Windows Standalone, LUA is enabled regardless)
-INCLUDE_LUA_SUPPORT = 1
+#INCLUDE_LUA_SUPPORT = 1
 
 # Include symbols and other debug information in the executable
 #SYMBOL = 1
 
 # Include features for debugging drivers unless we are doing a release build
 ifndef RELEASEBUILD
-#DEBUG = 1
+DEBUG	= 1
 endif
 
 # Include rom set verifying features (comment this for release builds)
@@ -102,6 +102,15 @@ mingwcc: FORCE
 mingwcc64: FORCE
 	@$(MAKE) -s -f makefile.mingw BUILD_X64_EXE=1 GCC510=1 BORKYCRT=1 HOST_CC=gcc HOST_CXX=g++ CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++ WINDRES=x86_64-w64-mingw32-windres
 
+# Native Windows ARM64 build with MSYS2 (CLANGARM64 environment)
+# note: MSYS2 can't produce binaries for ARMv8.0
+mingwarm64: FORCE
+	@$(MAKE) -s -f makefile.mingw BUILD_ARM64_EXE=1 GCC510=1 BORKYCRT=1
+
+# Cross compile a windows ARM64 binary from linux (llvm-mingw)
+mingwccarm64: FORCE
+	@$(MAKE) -s -f makefile.mingw BUILD_ARM64_EXE=1 GCC510=1 BORKYCRT=1 HOST_CC=gcc HOST_CXX=g++ CC=aarch64-w64-mingw32-clang CXX=aarch64-w64-mingw32-clang++ WINDRES=aarch64-w64-mingw32-windres
+
 mamemingw: FORCE
 	@$(MAKE) -s -f makefile.mamemingw
 
@@ -110,6 +119,9 @@ sdl: FORCE
 
 sdl2: FORCE
 	@$(MAKE) -s -f makefile.sdl2
+
+headless: FORCE
+	@$(MAKE) -s -f makefile.headless
 
 vc: FORCE
 	@$(MAKE) -s -f makefile.vc

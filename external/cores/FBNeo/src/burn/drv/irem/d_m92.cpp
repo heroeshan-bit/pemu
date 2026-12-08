@@ -11,7 +11,6 @@
 #include "iremga20.h"
 #include "stddef.h"
 #include "pic8259.h"
-#include "m92_threads.h"
 
 static UINT8 *Mem = NULL;
 static UINT8 *MemEnd = NULL;
@@ -21,8 +20,6 @@ static UINT8 *DrvV33ROM;
 static UINT8 *DrvV30ROM;
 static UINT8 *DrvGfxROM0;
 static UINT8 *DrvGfxROM1;
-static UINT16 *DrvGfxUsage0;
-static UINT16 *DrvGfxUsage1;
 static UINT8 *DrvSndROM;
 static UINT8 *DrvVidRAM;
 static UINT8 *DrvV33RAM;
@@ -58,7 +55,6 @@ static UINT8 DrvJoy3[8];
 static UINT8 DrvJoy4[8];
 static UINT8 DrvInput[9];
 static UINT8 DrvReset = 0;
-static UINT8 DrvSpeedHack = 0;
 
 static INT32 m92_main_bank;
 
@@ -79,37 +75,6 @@ static INT32 m92_ok_to_blank = 0;
 static INT32 msm6295_bank;
 
 static INT32 leaguemna = 0;
-static M92ThreadPool M92Threads;
-static UINT32 m92_speedhack_address = ~0U;
-static UINT32 m92_speedhack_pc = ~0U;
-
-static const UINT16 M92TransMask[3][3][2] = {
-	{ { 0xffff, 0x0001 }, { 0x00ff, 0xff01 }, { 0x0001, 0xffff } },
-	{ { 0xffff, 0x0001 }, { 0x00ff, 0xff01 }, { 0x0001, 0xffff } },
-	{ { 0xffff, 0x0000 }, { 0x00ff, 0xff00 }, { 0x0001, 0xfffe } }
-};
-static UINT8 M92PixelAction[3][2][2][3][16];
-
-static void M92BuildPixelActions()
-{
-	for (INT32 layer = 0; layer < 3; layer++) {
-		for (INT32 drawPriority0 = 0; drawPriority0 < 2; drawPriority0++) {
-			for (INT32 drawPriority1 = 0; drawPriority1 < 2; drawPriority1++) {
-				for (INT32 group = 0; group < 3; group++) {
-					const UINT16 priority0Mask = drawPriority0 ? M92TransMask[layer][group][1] : 0xffff;
-					const UINT16 priority1Mask = drawPriority1 ? M92TransMask[layer][group][0] : 0xffff;
-					for (INT32 pixel = 0; pixel < 16; pixel++) {
-						const UINT16 pixelMask = 1U << pixel;
-						const bool draw0 = !(priority0Mask & pixelMask);
-						const bool draw1 = !(priority1Mask & pixelMask);
-						M92PixelAction[layer][drawPriority0][drawPriority1][group][pixel] =
-							(draw0 || draw1) | (draw1 << 1);
-					}
-				}
-			}
-		}
-	}
-}
 
 typedef struct _m92_layer m92_layer;
 struct _m92_layer
@@ -153,7 +118,6 @@ static struct BurnInputInfo p2CommonInputList[] = {
 	{"Dip A",			BIT_DIPSWITCH,	DrvInput + 5,	"dip"		},
 	{"Dip B",			BIT_DIPSWITCH,	DrvInput + 6,	"dip"		},
 	{"Dip C",			BIT_DIPSWITCH,	DrvInput + 7,	"dip"		},
-	{"Speed Hacks",		BIT_DIPSWITCH,	&DrvSpeedHack,	"dip"		},
 };
 
 STDINPUTINFO(p2Common)
@@ -237,7 +201,6 @@ static struct BurnInputInfo p4CommonInputList[] = {
 	{"Dip A",			BIT_DIPSWITCH,	DrvInput + 5,	"dip"		}, // 22
 	{"Dip B",			BIT_DIPSWITCH,	DrvInput + 6,	"dip"		},
 	{"Dip C",			BIT_DIPSWITCH,	DrvInput + 7,	"dip"		},
-	{"Speed Hacks",		BIT_DIPSWITCH,	&DrvSpeedHack,	"dip"		},
 };
 
 STDINPUTINFO(p4Common)
@@ -285,7 +248,6 @@ static struct BurnInputInfo nbbatmanInputList[] = {
 	{"Dip B",			BIT_DIPSWITCH,	DrvInput + 6,	"dip"		},
 	{"Dip C",			BIT_DIPSWITCH,	DrvInput + 7,	"dip"		},
 	{"Dip D",			BIT_DIPSWITCH,	DrvInput + 8,	"dip"		},
-	{"Speed Hacks",		BIT_DIPSWITCH,	&DrvSpeedHack,	"dip"		},
 };
 
 STDINPUTINFO(nbbatman)
@@ -328,80 +290,81 @@ STDINPUTINFO(Psoldier)
 
 static struct BurnDIPInfo BmasterDIPList[]=
 {
-	{0x12, 0xff, 0xff, 0xbf, NULL		},
-	{0x13, 0xff, 0xff, 0xff, NULL		},
-	{0x14, 0xff, 0xff, 0xff, NULL		},
+	DIP_OFFSET(0x12)
+	{0x00, 0xff, 0xff, 0xbf, NULL		},
+	{0x01, 0xff, 0xff, 0xff, NULL		},
+	{0x02, 0xff, 0xff, 0xff, NULL		},
 
 	{0   , 0xfe, 0   ,    4, "Lives"		},
-	{0x12, 0x01, 0x03, 0x00, "1"		},
-	{0x12, 0x01, 0x03, 0x03, "2"		},
-	{0x12, 0x01, 0x03, 0x02, "3"		},
-	{0x12, 0x01, 0x03, 0x01, "4"		},
+	{0x00, 0x01, 0x03, 0x00, "1"		},
+	{0x00, 0x01, 0x03, 0x03, "2"		},
+	{0x00, 0x01, 0x03, 0x02, "3"		},
+	{0x00, 0x01, 0x03, 0x01, "4"		},
 
 	{0   , 0xfe, 0   ,    4, "Difficulty"		},
-	{0x12, 0x01, 0x0c, 0x00, "Very Easy"		},
-	{0x12, 0x01, 0x0c, 0x08, "Easy"		},
-	{0x12, 0x01, 0x0c, 0x0c, "Normal"		},
-	{0x12, 0x01, 0x0c, 0x04, "Hard"		},
+	{0x00, 0x01, 0x0c, 0x00, "Very Easy"		},
+	{0x00, 0x01, 0x0c, 0x08, "Easy"		},
+	{0x00, 0x01, 0x0c, 0x0c, "Normal"		},
+	{0x00, 0x01, 0x0c, 0x04, "Hard"		},
 
 	{0   , 0xfe, 0   ,    2, "Bonus Life"		},
-	{0x12, 0x01, 0x10, 0x10, "300k only"		},
-	{0x12, 0x01, 0x10, 0x00, "None"		},
+	{0x00, 0x01, 0x10, 0x10, "300k only"		},
+	{0x00, 0x01, 0x10, 0x00, "None"		},
 
 	{0   , 0xfe, 0   ,    2, "Allow Continue"		},
-	{0x12, 0x01, 0x20, 0x00, "No"		},
-	{0x12, 0x01, 0x20, 0x20, "Yes"		},
+	{0x00, 0x01, 0x20, 0x00, "No"		},
+	{0x00, 0x01, 0x20, 0x20, "Yes"		},
 
 	{0   , 0xfe, 0   ,    2, "Demo Sounds"		},
-	{0x12, 0x01, 0x40, 0x40, "Off"		},
-	{0x12, 0x01, 0x40, 0x00, "On"		},
+	{0x00, 0x01, 0x40, 0x40, "Off"		},
+	{0x00, 0x01, 0x40, 0x00, "On"		},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"		},
-	{0x12, 0x01, 0x80, 0x80, "Off"		},
-	{0x12, 0x01, 0x80, 0x00, "On"		},
+	{0x00, 0x01, 0x80, 0x80, "Off"		},
+	{0x00, 0x01, 0x80, 0x00, "On"		},
 
 	{0   , 0xfe, 0   ,    2, "Flip Screen"		},
-	{0x13, 0x01, 0x01, 0x01, "Off"		},
-	{0x13, 0x01, 0x01, 0x00, "On"		},
+	{0x01, 0x01, 0x01, 0x01, "Off"		},
+	{0x01, 0x01, 0x01, 0x00, "On"		},
 
 	{0   , 0xfe, 0   ,    2, "Coin Slots"		},
-	{0x13, 0x01, 0x04, 0x04, "Common"		},
-	{0x13, 0x01, 0x04, 0x00, "Separate"		},
+	{0x01, 0x01, 0x04, 0x04, "Common"		},
+	{0x01, 0x01, 0x04, 0x00, "Separate"		},
 
 	{0   , 0xfe, 0   ,    2, "Coin Mode"		},
-	{0x13, 0x01, 0x08, 0x08, "1"		},
-	{0x13, 0x01, 0x08, 0x00, "2"		},
+	{0x01, 0x01, 0x08, 0x08, "1"		},
+	{0x01, 0x01, 0x08, 0x00, "2"		},
 
 #if 1
 	{0   , 0xfe, 0   ,   16, "Coinage"		},
-	{0x13, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"		},
-	{0x13, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"		},
-	{0x13, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"		},
-	{0x13, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"		},
-	{0x13, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"		},
-	{0x13, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"		},
-	{0x13, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"		},
-	{0x13, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"		},
-	{0x13, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"		},
-	{0x13, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"		},
-	{0x13, 0x01, 0xf0, 0x00, "Free Play"		},
+	{0x01, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"		},
+	{0x01, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"		},
+	{0x01, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"		},
+	{0x01, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"		},
+	{0x01, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"		},
+	{0x01, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"		},
+	{0x01, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"		},
+	{0x01, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"		},
+	{0x01, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"		},
+	{0x01, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"		},
+	{0x01, 0x01, 0xf0, 0x00, "Free Play"		},
 #else
 	{0   , 0xfe, 0   ,    4, "Coin A"		},
-	{0x13, 0x01, 0x30, 0x00, "5 Coins 1 Credits"		},
-	{0x13, 0x01, 0x30, 0x10, "3 Coins 1 Credits"		},
-	{0x13, 0x01, 0x30, 0x20, "2 Coins 1 Credits"		},
-	{0x13, 0x01, 0x30, 0x30, "1 Coin  1 Credits"		},
+	{0x01, 0x01, 0x30, 0x00, "5 Coins 1 Credits"		},
+	{0x01, 0x01, 0x30, 0x10, "3 Coins 1 Credits"		},
+	{0x01, 0x01, 0x30, 0x20, "2 Coins 1 Credits"		},
+	{0x01, 0x01, 0x30, 0x30, "1 Coin  1 Credits"		},
 
 	{0   , 0xfe, 0   ,    4, "Coin B"		},
-	{0x13, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"		},
-	{0x13, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"		},
-	{0x13, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"		},
-	{0x13, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"		},
+	{0x01, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"		},
+	{0x01, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"		},
+	{0x01, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"		},
+	{0x01, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"		},
 #endif
 };
 
@@ -409,80 +372,81 @@ STDDIPINFO(Bmaster)
 
 static struct BurnDIPInfo GunforceDIPList[]=
 {
-	{0x12, 0xff, 0xff, 0xbf, NULL		},
-	{0x13, 0xff, 0xff, 0xfd, NULL		},
-	{0x14, 0xff, 0xff, 0xf0, NULL		},
+	DIP_OFFSET(0x12)
+	{0x00, 0xff, 0xff, 0xbf, NULL		},
+	{0x01, 0xff, 0xff, 0xfd, NULL		},
+	{0x02, 0xff, 0xff, 0xf0, NULL		},
 
 	{0   , 0xfe, 0   ,    4, "Lives"		},
-	{0x12, 0x01, 0x03, 0x02, "2"		},
-	{0x12, 0x01, 0x03, 0x03, "3"		},
-	{0x12, 0x01, 0x03, 0x01, "4"		},
-	{0x12, 0x01, 0x03, 0x00, "5"		},
+	{0x00, 0x01, 0x03, 0x02, "2"		},
+	{0x00, 0x01, 0x03, 0x03, "3"		},
+	{0x00, 0x01, 0x03, 0x01, "4"		},
+	{0x00, 0x01, 0x03, 0x00, "5"		},
 
 	{0   , 0xfe, 0   ,    4, "Difficulty"		},
-	{0x12, 0x01, 0x0c, 0x00, "Very Easy"		},
-	{0x12, 0x01, 0x0c, 0x08, "Easy"		},
-	{0x12, 0x01, 0x0c, 0x0c, "Normal"		},
-	{0x12, 0x01, 0x0c, 0x04, "Hard"		},
+	{0x00, 0x01, 0x0c, 0x00, "Very Easy"		},
+	{0x00, 0x01, 0x0c, 0x08, "Easy"		},
+	{0x00, 0x01, 0x0c, 0x0c, "Normal"		},
+	{0x00, 0x01, 0x0c, 0x04, "Hard"		},
 
 	{0   , 0xfe, 0   ,    2, "Bonus Life"		},
-	{0x12, 0x01, 0x10, 0x00, "15000 35000 75000 120000"		},
-	{0x12, 0x01, 0x10, 0x10, "20000 40000 90000 150000"		},
+	{0x00, 0x01, 0x10, 0x00, "15000 35000 75000 120000"		},
+	{0x00, 0x01, 0x10, 0x10, "20000 40000 90000 150000"		},
 
 	{0   , 0xfe, 0   ,    2, "Zero score each stage"		},
-	{0x12, 0x01, 0x20, 0x00, "No"		},
-	{0x12, 0x01, 0x20, 0x20, "Yes (sometimes it's 100)"		},
+	{0x00, 0x01, 0x20, 0x00, "No"		},
+	{0x00, 0x01, 0x20, 0x20, "Yes (sometimes it's 100)"		},
 
 	{0   , 0xfe, 0   ,    2, "Demo Sounds"		},
-	{0x12, 0x01, 0x40, 0x40, "Off"		},
-	{0x12, 0x01, 0x40, 0x00, "On"		},
+	{0x00, 0x01, 0x40, 0x40, "Off"		},
+	{0x00, 0x01, 0x40, 0x00, "On"		},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"		},
-	{0x12, 0x01, 0x80, 0x80, "Off"		},
-	{0x12, 0x01, 0x80, 0x00, "On"		},
+	{0x00, 0x01, 0x80, 0x80, "Off"		},
+	{0x00, 0x01, 0x80, 0x00, "On"		},
 
 	{0   , 0xfe, 0   ,    2, "Flip Screen"		},
-	{0x13, 0x01, 0x01, 0x01, "Off"		},
-	{0x13, 0x01, 0x01, 0x00, "On"		},
+	{0x01, 0x01, 0x01, 0x01, "Off"		},
+	{0x01, 0x01, 0x01, 0x00, "On"		},
 
 	{0   , 0xfe, 0   ,    2, "Coin Slots"		},
-	{0x13, 0x01, 0x04, 0x04, "Common"		},
-	{0x13, 0x01, 0x04, 0x00, "Separate"		},
+	{0x01, 0x01, 0x04, 0x04, "Common"		},
+	{0x01, 0x01, 0x04, 0x00, "Separate"		},
 
 	{0   , 0xfe, 0   ,    2, "Coin Mode"		},
-	{0x13, 0x01, 0x08, 0x08, "1"		},
-	{0x13, 0x01, 0x08, 0x00, "2"		},
+	{0x01, 0x01, 0x08, 0x08, "1"		},
+	{0x01, 0x01, 0x08, 0x00, "2"		},
 
 #if 1
 	{0   , 0xfe, 0   ,   16, "Coinage"		},
-	{0x13, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"		},
-	{0x13, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"		},
-	{0x13, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"		},
-	{0x13, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"		},
-	{0x13, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"		},
-	{0x13, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"		},
-	{0x13, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"		},
-	{0x13, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"		},
-	{0x13, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"		},
-	{0x13, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"		},
-	{0x13, 0x01, 0xf0, 0x00, "Free Play"		},
+	{0x01, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"		},
+	{0x01, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"		},
+	{0x01, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"		},
+	{0x01, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"		},
+	{0x01, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"		},
+	{0x01, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"		},
+	{0x01, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"		},
+	{0x01, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"		},
+	{0x01, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"		},
+	{0x01, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"		},
+	{0x01, 0x01, 0xf0, 0x00, "Free Play"		},
 #else
 	{0   , 0xfe, 0   ,    4, "Coin A"		},
-	{0x13, 0x01, 0x30, 0x00, "5 Coins 1 Credits"		},
-	{0x13, 0x01, 0x30, 0x10, "3 Coins 1 Credits"		},
-	{0x13, 0x01, 0x30, 0x20, "2 Coins 1 Credits"		},
-	{0x13, 0x01, 0x30, 0x30, "1 Coin  1 Credits"		},
+	{0x01, 0x01, 0x30, 0x00, "5 Coins 1 Credits"		},
+	{0x01, 0x01, 0x30, 0x10, "3 Coins 1 Credits"		},
+	{0x01, 0x01, 0x30, 0x20, "2 Coins 1 Credits"		},
+	{0x01, 0x01, 0x30, 0x30, "1 Coin  1 Credits"		},
 
 	{0   , 0xfe, 0   ,    4, "Coin B"		},
-	{0x13, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"		},
-	{0x13, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"		},
-	{0x13, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"		},
-	{0x13, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"		},
+	{0x01, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"		},
+	{0x01, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"		},
+	{0x01, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"		},
+	{0x01, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"		},
 #endif
 };
 
@@ -491,79 +455,80 @@ STDDIPINFO(Gunforce)
 
 static struct BurnDIPInfo MysticriDIPList[]=
 {
-	{0x12, 0xff, 0xff, 0xbf, NULL		},
-	{0x13, 0xff, 0xff, 0xfd, NULL		},
+	DIP_OFFSET(0x12)
+	{0x00, 0xff, 0xff, 0xbf, NULL		},
+	{0x01, 0xff, 0xff, 0xfd, NULL		},
 
 	{0   , 0xfe, 0   ,    4, "Lives"		},
-	{0x12, 0x01, 0x03, 0x02, "2"		},
-	{0x12, 0x01, 0x03, 0x03, "3"		},
-	{0x12, 0x01, 0x03, 0x01, "4"		},
-	{0x12, 0x01, 0x03, 0x00, "5"		},
+	{0x00, 0x01, 0x03, 0x02, "2"		},
+	{0x00, 0x01, 0x03, 0x03, "3"		},
+	{0x00, 0x01, 0x03, 0x01, "4"		},
+	{0x00, 0x01, 0x03, 0x00, "5"		},
 
 	{0   , 0xfe, 0   ,    4, "Difficulty"		},
-	{0x12, 0x01, 0x0c, 0x08, "Easy"		},
-	{0x12, 0x01, 0x0c, 0x0c, "Normal"		},
-	{0x12, 0x01, 0x0c, 0x04, "Hard"		},
-	{0x12, 0x01, 0x0c, 0x00, "Hardest"		},
+	{0x00, 0x01, 0x0c, 0x08, "Easy"		},
+	{0x00, 0x01, 0x0c, 0x0c, "Normal"		},
+	{0x00, 0x01, 0x0c, 0x04, "Hard"		},
+	{0x00, 0x01, 0x0c, 0x00, "Hardest"		},
 
 	{0   , 0xfe, 0   ,    2, "Bonus Life"		},
-	{0x12, 0x01, 0x10, 0x00, "15000 35000 60000"		},
-	{0x12, 0x01, 0x10, 0x10, "20000 50000 90000"		},
+	{0x00, 0x01, 0x10, 0x00, "15000 35000 60000"		},
+	{0x00, 0x01, 0x10, 0x10, "20000 50000 90000"		},
 
 	{0   , 0xfe, 0   ,    2, "Allow Continue"		},
-	{0x12, 0x01, 0x20, 0x00, "No"		},
-	{0x12, 0x01, 0x20, 0x20, "Yes"		},
+	{0x00, 0x01, 0x20, 0x00, "No"		},
+	{0x00, 0x01, 0x20, 0x20, "Yes"		},
 
 	{0   , 0xfe, 0   ,    2, "Demo Sounds"		},
-	{0x12, 0x01, 0x40, 0x40, "Off"		},
-	{0x12, 0x01, 0x40, 0x00, "On"		},
+	{0x00, 0x01, 0x40, 0x40, "Off"		},
+	{0x00, 0x01, 0x40, 0x00, "On"		},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"		},
-	{0x12, 0x01, 0x80, 0x80, "Off"		},
-	{0x12, 0x01, 0x80, 0x00, "On"		},
+	{0x00, 0x01, 0x80, 0x80, "Off"		},
+	{0x00, 0x01, 0x80, 0x00, "On"		},
 
 	{0   , 0xfe, 0   ,    2, "Flip Screen"		},
-	{0x13, 0x01, 0x01, 0x01, "Off"		},
-	{0x13, 0x01, 0x01, 0x00, "On"		},
+	{0x01, 0x01, 0x01, 0x01, "Off"		},
+	{0x01, 0x01, 0x01, 0x00, "On"		},
 
 	{0   , 0xfe, 0   ,    2, "Coin Slots"		},
-	{0x13, 0x01, 0x04, 0x04, "Common"		},
-	{0x13, 0x01, 0x04, 0x00, "Separate"		},
+	{0x01, 0x01, 0x04, 0x04, "Common"		},
+	{0x01, 0x01, 0x04, 0x00, "Separate"		},
 
 	{0   , 0xfe, 0   ,    2, "Coin Mode"		},
-	{0x13, 0x01, 0x08, 0x08, "1"		},
-	{0x13, 0x01, 0x08, 0x00, "2"		},
+	{0x01, 0x01, 0x08, 0x08, "1"		},
+	{0x01, 0x01, 0x08, 0x00, "2"		},
 
 #if 1
 	{0   , 0xfe, 0   ,   16, "Coinage"		},
-	{0x13, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"		},
-	{0x13, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"		},
-	{0x13, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"		},
-	{0x13, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"		},
-	{0x13, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"		},
-	{0x13, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"		},
-	{0x13, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"		},
-	{0x13, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"		},
-	{0x13, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"		},
-	{0x13, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"		},
-	{0x13, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"		},
-	{0x13, 0x01, 0xf0, 0x00, "Free Play"		},
+	{0x01, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"		},
+	{0x01, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"		},
+	{0x01, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"		},
+	{0x01, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"		},
+	{0x01, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"		},
+	{0x01, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"		},
+	{0x01, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"		},
+	{0x01, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"		},
+	{0x01, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"		},
+	{0x01, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"		},
+	{0x01, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"		},
+	{0x01, 0x01, 0xf0, 0x00, "Free Play"		},
 #else
 	{0   , 0xfe, 0   ,    4, "Coin A"		},
-	{0x13, 0x01, 0x30, 0x00, "5 Coins 1 Credits"		},
-	{0x13, 0x01, 0x30, 0x10, "3 Coins 1 Credits"		},
-	{0x13, 0x01, 0x30, 0x20, "2 Coins 1 Credits"		},
-	{0x13, 0x01, 0x30, 0x30, "1 Coin  1 Credits"		},
+	{0x01, 0x01, 0x30, 0x00, "5 Coins 1 Credits"		},
+	{0x01, 0x01, 0x30, 0x10, "3 Coins 1 Credits"		},
+	{0x01, 0x01, 0x30, 0x20, "2 Coins 1 Credits"		},
+	{0x01, 0x01, 0x30, 0x30, "1 Coin  1 Credits"		},
 
 	{0   , 0xfe, 0   ,    4, "Coin B"		},
-	{0x13, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"		},
-	{0x13, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"		},
-	{0x13, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"		},
-	{0x13, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"		},
+	{0x01, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"		},
+	{0x01, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"		},
+	{0x01, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"		},
+	{0x01, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"		},
 #endif
 };
 
@@ -571,79 +536,80 @@ STDDIPINFO(Mysticri)
 
 static struct BurnDIPInfo Gunforc2DIPList[]=
 {
-	{0x12, 0xff, 0xff, 0xbf, NULL					},
-	{0x13, 0xff, 0xff, 0xfd, NULL					},
-	{0x14, 0xff, 0xff, 0xff, NULL					},
+	DIP_OFFSET(0x12)
+	{0x00, 0xff, 0xff, 0xbf, NULL					},
+	{0x01, 0xff, 0xff, 0xfd, NULL					},
+	{0x02, 0xff, 0xff, 0xff, NULL					},
 
 	{0   , 0xfe, 0   ,    4, "Lives"				},
-	{0x12, 0x01, 0x03, 0x02, "3"					},
-	{0x12, 0x01, 0x03, 0x03, "2"					},
-	{0x12, 0x01, 0x03, 0x01, "4"					},
-	{0x12, 0x01, 0x03, 0x00, "1"					},
+	{0x00, 0x01, 0x03, 0x02, "3"					},
+	{0x00, 0x01, 0x03, 0x03, "2"					},
+	{0x00, 0x01, 0x03, 0x01, "4"					},
+	{0x00, 0x01, 0x03, 0x00, "1"					},
 
 	{0   , 0xfe, 0   ,    4, "Difficulty"				},
-	{0x12, 0x01, 0x0c, 0x08, "Easy"					},
-	{0x12, 0x01, 0x0c, 0x0c, "Normal"				},
-	{0x12, 0x01, 0x0c, 0x04, "Hard"					},
-	{0x12, 0x01, 0x0c, 0x00, "Hardest"				},
+	{0x00, 0x01, 0x0c, 0x08, "Easy"					},
+	{0x00, 0x01, 0x0c, 0x0c, "Normal"				},
+	{0x00, 0x01, 0x0c, 0x04, "Hard"					},
+	{0x00, 0x01, 0x0c, 0x00, "Hardest"				},
 
 #if 0
 	// has no effect in-game
 	{0   , 0xfe, 0   ,    2, "Allow Continue"			},
-	{0x12, 0x01, 0x20, 0x00, "No"					},
-	{0x12, 0x01, 0x20, 0x20, "Yes"					},
+	{0x00, 0x01, 0x20, 0x00, "No"					},
+	{0x00, 0x01, 0x20, 0x20, "Yes"					},
 #endif
 
 	{0   , 0xfe, 0   ,    2, "Demo Sounds"				},
-	{0x12, 0x01, 0x40, 0x40, "Off"					},
-	{0x12, 0x01, 0x40, 0x00, "On"					},
+	{0x00, 0x01, 0x40, 0x40, "Off"					},
+	{0x00, 0x01, 0x40, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"				},
-	{0x12, 0x01, 0x80, 0x80, "Off"					},
-	{0x12, 0x01, 0x80, 0x00, "On"					},
+	{0x00, 0x01, 0x80, 0x80, "Off"					},
+	{0x00, 0x01, 0x80, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Flip Screen"				},
-	{0x13, 0x01, 0x01, 0x01, "Off"					},
-	{0x13, 0x01, 0x01, 0x00, "On"					},
+	{0x01, 0x01, 0x01, 0x01, "Off"					},
+	{0x01, 0x01, 0x01, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Coin Slots"				},
-	{0x13, 0x01, 0x04, 0x04, "Common"				},
-	{0x13, 0x01, 0x04, 0x00, "Separate"				},
+	{0x01, 0x01, 0x04, 0x04, "Common"				},
+	{0x01, 0x01, 0x04, 0x00, "Separate"				},
 
 	{0   , 0xfe, 0   ,    2, "Coin Mode"				},
-	{0x13, 0x01, 0x08, 0x08, "1"					},
-	{0x13, 0x01, 0x08, 0x00, "2"					},
+	{0x01, 0x01, 0x08, 0x08, "1"					},
+	{0x01, 0x01, 0x08, 0x00, "2"					},
 
 #if 1
 	{0   , 0xfe, 0   ,   16, "Coinage"				},
-	{0x13, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
-	{0x13, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
-	{0x13, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
-	{0x13, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
-	{0x13, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
-	{0x13, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
-	{0x13, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
-	{0x13, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
-	{0x13, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
-	{0x13, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
-	{0x13, 0x01, 0xf0, 0x00, "Free Play"				},
+	{0x01, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
+	{0x01, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
+	{0x01, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
+	{0x01, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
+	{0x01, 0x01, 0xf0, 0x00, "Free Play"				},
 #else
 	{0   , 0xfe, 0   ,    4, "Coin A"				},
-	{0x13, 0x01, 0x30, 0x00, "5 Coins 1 Credits"			},
-	{0x13, 0x01, 0x30, 0x10, "3 Coins 1 Credits"			},
-	{0x13, 0x01, 0x30, 0x20, "2 Coins 1 Credits"			},
-	{0x13, 0x01, 0x30, 0x30, "1 Coin  1 Credits"			},
+	{0x01, 0x01, 0x30, 0x00, "5 Coins 1 Credits"			},
+	{0x01, 0x01, 0x30, 0x10, "3 Coins 1 Credits"			},
+	{0x01, 0x01, 0x30, 0x20, "2 Coins 1 Credits"			},
+	{0x01, 0x01, 0x30, 0x30, "1 Coin  1 Credits"			},
 
 	{0   , 0xfe, 0   ,    4, "Coin B"				},
-	{0x13, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"			},
-	{0x13, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"			},
-	{0x13, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"			},
-	{0x13, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"			},
+	{0x01, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"			},
+	{0x01, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"			},
+	{0x01, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"			},
+	{0x01, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"			},
 #endif
 };
 
@@ -651,81 +617,77 @@ STDDIPINFO(Gunforc2)
 
 static struct BurnDIPInfo RtypeleoDIPList[]=
 {
-	{0x12, 0xff, 0xff, 0xaf, NULL					},
-	{0x13, 0xff, 0xff, 0xfd, NULL					},
-	{0x14, 0xff, 0xff, 0xf0, NULL					},
-	{0x15, 0xff, 0xff, 0x01, NULL					},
-
-	{0   , 0xfe, 0   ,    2, "Speed Hacks"				},
-	{0x15, 0x01, 0x01, 0x00, "No"					},
-	{0x15, 0x01, 0x01, 0x01, "Yes"					},
+	DIP_OFFSET(0x12)
+	{0x00, 0xff, 0xff, 0xaf, NULL					},
+	{0x01, 0xff, 0xff, 0xfd, NULL					},
+	{0x02, 0xff, 0xff, 0xf0, NULL					},
 
 	{0   , 0xfe, 0   ,    4, "Lives"				},
-	{0x12, 0x01, 0x03, 0x02, "2"					},
-	{0x12, 0x01, 0x03, 0x03, "3"					},
-	{0x12, 0x01, 0x03, 0x01, "4"					},
-	{0x12, 0x01, 0x03, 0x00, "5"					},
+	{0x00, 0x01, 0x03, 0x02, "2"					},
+	{0x00, 0x01, 0x03, 0x03, "3"					},
+	{0x00, 0x01, 0x03, 0x01, "4"					},
+	{0x00, 0x01, 0x03, 0x00, "5"					},
 
 	{0   , 0xfe, 0   ,    4, "Difficulty"				},
-	{0x12, 0x01, 0x0c, 0x00, "Very Easy"				},
-	{0x12, 0x01, 0x0c, 0x08, "Easy"					},
-	{0x12, 0x01, 0x0c, 0x0c, "Normal"				},
-	{0x12, 0x01, 0x0c, 0x04, "Hard"					},
+	{0x00, 0x01, 0x0c, 0x00, "Very Easy"				},
+	{0x00, 0x01, 0x0c, 0x08, "Easy"					},
+	{0x00, 0x01, 0x0c, 0x0c, "Normal"				},
+	{0x00, 0x01, 0x0c, 0x04, "Hard"					},
 
 	{0   , 0xfe, 0   ,    2, "Allow Continue"			},
-	{0x12, 0x01, 0x20, 0x00, "No"					},
-	{0x12, 0x01, 0x20, 0x20, "Yes"					},
+	{0x00, 0x01, 0x20, 0x00, "No"					},
+	{0x00, 0x01, 0x20, 0x20, "Yes"					},
 
 	{0   , 0xfe, 0   ,    2, "Demo Sounds"				},
-	{0x12, 0x01, 0x40, 0x40, "Off"					},
-	{0x12, 0x01, 0x40, 0x00, "On"					},
+	{0x00, 0x01, 0x40, 0x40, "Off"					},
+	{0x00, 0x01, 0x40, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"				},
-	{0x12, 0x01, 0x80, 0x80, "Off"					},
-	{0x12, 0x01, 0x80, 0x00, "On"					},
+	{0x00, 0x01, 0x80, 0x80, "Off"					},
+	{0x00, 0x01, 0x80, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Flip Screen"				},
-	{0x13, 0x01, 0x01, 0x01, "Off"					},
-	{0x13, 0x01, 0x01, 0x00, "On"					},
+	{0x01, 0x01, 0x01, 0x01, "Off"					},
+	{0x01, 0x01, 0x01, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Coin Slots"				},
-	{0x13, 0x01, 0x04, 0x04, "Common"				},
-	{0x13, 0x01, 0x04, 0x00, "Separate"				},
+	{0x01, 0x01, 0x04, 0x04, "Common"				},
+	{0x01, 0x01, 0x04, 0x00, "Separate"				},
 
 	{0   , 0xfe, 0   ,    2, "Coin Mode"				},
-	{0x13, 0x01, 0x08, 0x08, "1"					},
-	{0x13, 0x01, 0x08, 0x00, "2"					},
+	{0x01, 0x01, 0x08, 0x08, "1"					},
+	{0x01, 0x01, 0x08, 0x00, "2"					},
 
 #if 1
 	{0   , 0xfe, 0   ,   16, "Coinage"				},
-	{0x13, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
-	{0x13, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
-	{0x13, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
-	{0x13, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
-	{0x13, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
-	{0x13, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
-	{0x13, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
-	{0x13, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
-	{0x13, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
-	{0x13, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
-	{0x13, 0x01, 0xf0, 0x00, "Free Play"				},
+	{0x01, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
+	{0x01, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
+	{0x01, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
+	{0x01, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
+	{0x01, 0x01, 0xf0, 0x00, "Free Play"				},
 #else
 	{0   , 0xfe, 0   ,    4, "Coin A"				},
-	{0x13, 0x01, 0x30, 0x00, "5 Coins 1 Credits"			},
-	{0x13, 0x01, 0x30, 0x10, "3 Coins 1 Credits"			},
-	{0x13, 0x01, 0x30, 0x20, "2 Coins 1 Credits"			},
-	{0x13, 0x01, 0x30, 0x30, "1 Coin  1 Credits"			},
+	{0x01, 0x01, 0x30, 0x00, "5 Coins 1 Credits"			},
+	{0x01, 0x01, 0x30, 0x10, "3 Coins 1 Credits"			},
+	{0x01, 0x01, 0x30, 0x20, "2 Coins 1 Credits"			},
+	{0x01, 0x01, 0x30, 0x30, "1 Coin  1 Credits"			},
 
 	{0   , 0xfe, 0   ,    4, "Coin B"				},
-	{0x13, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"			},
-	{0x13, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"			},
-	{0x13, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"			},
-	{0x13, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"			},
+	{0x01, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"			},
+	{0x01, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"			},
+	{0x01, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"			},
+	{0x01, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"			},
 #endif
 };
 
@@ -733,76 +695,77 @@ STDDIPINFO(Rtypeleo)
 
 static struct BurnDIPInfo InthuntDIPList[]=
 {
-	{0x12, 0xff, 0xff, 0xbf, NULL					},
-	{0x13, 0xff, 0xff, 0xff, NULL					},
-	{0x14, 0xff, 0xff, 0xff, NULL					},
+	DIP_OFFSET(0x12)
+	{0x00, 0xff, 0xff, 0xbf, NULL					},
+	{0x01, 0xff, 0xff, 0xff, NULL					},
+	{0x02, 0xff, 0xff, 0xff, NULL					},
 
 	{0   , 0xfe, 0   ,    4, "Lives"				},
-	{0x12, 0x01, 0x03, 0x02, "2"					},
-	{0x12, 0x01, 0x03, 0x03, "3"					},
-	{0x12, 0x01, 0x03, 0x01, "4"					},
-	{0x12, 0x01, 0x03, 0x00, "5"					},
+	{0x00, 0x01, 0x03, 0x02, "2"					},
+	{0x00, 0x01, 0x03, 0x03, "3"					},
+	{0x00, 0x01, 0x03, 0x01, "4"					},
+	{0x00, 0x01, 0x03, 0x00, "5"					},
 
 	{0   , 0xfe, 0   ,    4, "Difficulty"				},
-	{0x12, 0x01, 0x0c, 0x00, "Very Easy"				},
-	{0x12, 0x01, 0x0c, 0x08, "Easy"					},
-	{0x12, 0x01, 0x0c, 0x0c, "Normal"				},
-	{0x12, 0x01, 0x0c, 0x04, "Hard"					},
+	{0x00, 0x01, 0x0c, 0x00, "Very Easy"				},
+	{0x00, 0x01, 0x0c, 0x08, "Easy"					},
+	{0x00, 0x01, 0x0c, 0x0c, "Normal"				},
+	{0x00, 0x01, 0x0c, 0x04, "Hard"					},
 
 	{0   , 0xfe, 0   ,    2, "Any Button to Start"			},
-	{0x12, 0x01, 0x20, 0x20, "No"					},
-	{0x12, 0x01, 0x20, 0x00, "Yes"					},
+	{0x00, 0x01, 0x20, 0x20, "No"					},
+	{0x00, 0x01, 0x20, 0x00, "Yes"					},
 
 	{0   , 0xfe, 0   ,    2, "Demo Sounds"				},
-	{0x12, 0x01, 0x40, 0x40, "Off"					},
-	{0x12, 0x01, 0x40, 0x00, "On"					},
+	{0x00, 0x01, 0x40, 0x40, "Off"					},
+	{0x00, 0x01, 0x40, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"				},
-	{0x12, 0x01, 0x80, 0x80, "Off"					},
-	{0x12, 0x01, 0x80, 0x00, "On"					},
+	{0x00, 0x01, 0x80, 0x80, "Off"					},
+	{0x00, 0x01, 0x80, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Flip Screen"				},
-	{0x13, 0x01, 0x01, 0x01, "Off"					},
-	{0x13, 0x01, 0x01, 0x00, "On"					},
+	{0x01, 0x01, 0x01, 0x01, "Off"					},
+	{0x01, 0x01, 0x01, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Coin Slots"				},
-	{0x13, 0x01, 0x04, 0x04, "Common"				},
-	{0x13, 0x01, 0x04, 0x00, "Separate"				},
+	{0x01, 0x01, 0x04, 0x04, "Common"				},
+	{0x01, 0x01, 0x04, 0x00, "Separate"				},
 
 	{0   , 0xfe, 0   ,    2, "Coin Mode"				},
-	{0x13, 0x01, 0x08, 0x08, "1"					},
-	{0x13, 0x01, 0x08, 0x00, "2"					},
+	{0x01, 0x01, 0x08, 0x08, "1"					},
+	{0x01, 0x01, 0x08, 0x00, "2"					},
 
 #if 1
 	{0   , 0xfe, 0   ,   16, "Coinage"				},
-	{0x13, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
-	{0x13, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
-	{0x13, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
-	{0x13, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
-	{0x13, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
-	{0x13, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
-	{0x13, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
-	{0x13, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
-	{0x13, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
-	{0x13, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
-	{0x13, 0x01, 0xf0, 0x00, "Free Play"				},
+	{0x01, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
+	{0x01, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
+	{0x01, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
+	{0x01, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
+	{0x01, 0x01, 0xf0, 0x00, "Free Play"				},
 #else
 	{0   , 0xfe, 0   ,    4, "Coin A"				},
-	{0x13, 0x01, 0x30, 0x00, "5 Coins 1 Credits"			},
-	{0x13, 0x01, 0x30, 0x10, "3 Coins 1 Credits"			},
-	{0x13, 0x01, 0x30, 0x20, "2 Coins 1 Credits"			},
-	{0x13, 0x01, 0x30, 0x30, "1 Coin  1 Credits"			},
+	{0x01, 0x01, 0x30, 0x00, "5 Coins 1 Credits"			},
+	{0x01, 0x01, 0x30, 0x10, "3 Coins 1 Credits"			},
+	{0x01, 0x01, 0x30, 0x20, "2 Coins 1 Credits"			},
+	{0x01, 0x01, 0x30, 0x30, "1 Coin  1 Credits"			},
 
 	{0   , 0xfe, 0   ,    4, "Coin B"				},
-	{0x13, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"			},
-	{0x13, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"			},
-	{0x13, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"			},
-	{0x13, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"			},
+	{0x01, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"			},
+	{0x01, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"			},
+	{0x01, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"			},
+	{0x01, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"			},
 #endif
 };
 
@@ -810,153 +773,155 @@ STDDIPINFO(Inthunt)
 
 static struct BurnDIPInfo LethalthDIPList[]=
 {
-	{0x12, 0xff, 0xff, 0xbf, NULL					},
-	{0x13, 0xff, 0xff, 0xfd, NULL					},
-	{0x14, 0xff, 0xff, 0xff, NULL					},
+	DIP_OFFSET(0x12)
+	{0x00, 0xff, 0xff, 0xbf, NULL					},
+	{0x01, 0xff, 0xff, 0xfd, NULL					},
+	{0x02, 0xff, 0xff, 0xff, NULL					},
 
 	{0   , 0xfe, 0   ,    4, "Lives"				},
-	{0x12, 0x01, 0x03, 0x02, "2"					},
-	{0x12, 0x01, 0x03, 0x03, "3"					},
-	{0x12, 0x01, 0x03, 0x01, "4"					},
-	{0x12, 0x01, 0x03, 0x00, "5"					},
+	{0x00, 0x01, 0x03, 0x02, "2"					},
+	{0x00, 0x01, 0x03, 0x03, "3"					},
+	{0x00, 0x01, 0x03, 0x01, "4"					},
+	{0x00, 0x01, 0x03, 0x00, "5"					},
 
 	{0   , 0xfe, 0   ,    4, "Difficulty"				},
-	{0x12, 0x01, 0x0c, 0x00, "Very Easy"				},
-	{0x12, 0x01, 0x0c, 0x08, "Easy"					},
-	{0x12, 0x01, 0x0c, 0x0c, "Normal"				},
-	{0x12, 0x01, 0x0c, 0x04, "Hard"					},
+	{0x00, 0x01, 0x0c, 0x00, "Very Easy"				},
+	{0x00, 0x01, 0x0c, 0x08, "Easy"					},
+	{0x00, 0x01, 0x0c, 0x0c, "Normal"				},
+	{0x00, 0x01, 0x0c, 0x04, "Hard"					},
 
 	{0   , 0xfe, 0   ,    2, "Continuous Play"			},
-	{0x12, 0x01, 0x10, 0x00, "Off"					},
-	{0x12, 0x01, 0x10, 0x10, "On"					},
+	{0x00, 0x01, 0x10, 0x00, "Off"					},
+	{0x00, 0x01, 0x10, 0x10, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Allow Continue"			},
-	{0x12, 0x01, 0x20, 0x00, "No"					},
-	{0x12, 0x01, 0x20, 0x20, "Yes"					},
+	{0x00, 0x01, 0x20, 0x00, "No"					},
+	{0x00, 0x01, 0x20, 0x20, "Yes"					},
 
 	{0   , 0xfe, 0   ,    2, "Demo Sounds"				},
-	{0x12, 0x01, 0x40, 0x40, "Off"					},
-	{0x12, 0x01, 0x40, 0x00, "On"					},
+	{0x00, 0x01, 0x40, 0x40, "Off"					},
+	{0x00, 0x01, 0x40, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"				},
-	{0x12, 0x01, 0x80, 0x80, "Off"					},
-	{0x12, 0x01, 0x80, 0x00, "On"					},
+	{0x00, 0x01, 0x80, 0x80, "Off"					},
+	{0x00, 0x01, 0x80, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Flip Screen"				},
-	{0x13, 0x01, 0x01, 0x01, "Off"					},
-	{0x13, 0x01, 0x01, 0x00, "On"					},
+	{0x01, 0x01, 0x01, 0x01, "Off"					},
+	{0x01, 0x01, 0x01, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Coin Slots"				},
-	{0x13, 0x01, 0x04, 0x04, "Common"				},
-	{0x13, 0x01, 0x04, 0x00, "Separate"				},
+	{0x01, 0x01, 0x04, 0x04, "Common"				},
+	{0x01, 0x01, 0x04, 0x00, "Separate"				},
 
 	{0   , 0xfe, 0   ,    2, "Coin Mode"				},
-	{0x13, 0x01, 0x08, 0x08, "1"					},
-	{0x13, 0x01, 0x08, 0x00, "2"					},
+	{0x01, 0x01, 0x08, 0x08, "1"					},
+	{0x01, 0x01, 0x08, 0x00, "2"					},
 
 #if 1
 	{0   , 0xfe, 0   ,   16, "Coinage"				},
-	{0x13, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
-	{0x13, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
-	{0x13, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
-	{0x13, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
-	{0x13, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
-	{0x13, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
-	{0x13, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
-	{0x13, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
-	{0x13, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
-	{0x13, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
-	{0x13, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
-	{0x13, 0x01, 0xf0, 0x00, "Free Play"				},
+	{0x01, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
+	{0x01, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
+	{0x01, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
+	{0x01, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
+	{0x01, 0x01, 0xf0, 0x00, "Free Play"				},
 #else
 	{0   , 0xfe, 0   ,    4, "Coin A"				},
-	{0x13, 0x01, 0x30, 0x00, "5 Coins 1 Credits"			},
-	{0x13, 0x01, 0x30, 0x10, "3 Coins 1 Credits"			},
-	{0x13, 0x01, 0x30, 0x20, "2 Coins 1 Credits"			},
-	{0x13, 0x01, 0x30, 0x30, "1 Coin  1 Credits"			},
+	{0x01, 0x01, 0x30, 0x00, "5 Coins 1 Credits"			},
+	{0x01, 0x01, 0x30, 0x10, "3 Coins 1 Credits"			},
+	{0x01, 0x01, 0x30, 0x20, "2 Coins 1 Credits"			},
+	{0x01, 0x01, 0x30, 0x30, "1 Coin  1 Credits"			},
 
 	{0   , 0xfe, 0   ,    4, "Coin B"				},
-	{0x13, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"			},
-	{0x13, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"			},
-	{0x13, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"			},
-	{0x13, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"			},
+	{0x01, 0x01, 0xc0, 0xc0, "1 Coin  2 Credits"			},
+	{0x01, 0x01, 0xc0, 0x80, "1 Coin  3 Credits"			},
+	{0x01, 0x01, 0xc0, 0x40, "1 Coin  5 Credits"			},
+	{0x01, 0x01, 0xc0, 0x00, "1 Coin  6 Credits"			},
 #endif
 
 	{0   , 0xfe, 0   ,    4, "Bonus Life"				},
-	{0x14, 0x01, 0x03, 0x02, "500K & 1M"				},
-	{0x14, 0x01, 0x03, 0x03, "700K & 1.5M"				},
-	{0x14, 0x01, 0x03, 0x00, "700K, 1.5M, 3M & 4.5M"		},
-	{0x14, 0x01, 0x03, 0x01, "1M & 2M"				},
+	{0x02, 0x01, 0x03, 0x02, "500K & 1M"				},
+	{0x02, 0x01, 0x03, 0x03, "700K & 1.5M"				},
+	{0x02, 0x01, 0x03, 0x00, "700K, 1.5M, 3M & 4.5M"		},
+	{0x02, 0x01, 0x03, 0x01, "1M & 2M"				},
 };	
 
 STDDIPINFO(Lethalth)
 
 static struct BurnDIPInfo UccopsDIPList[]=
 {
-	{0x1a, 0xff, 0xff, 0xae, NULL					},
-	{0x1b, 0xff, 0xff, 0xff, NULL					},
+	DIP_OFFSET(0x1a)
+	{0x00, 0xff, 0xff, 0xae, NULL					},
+	{0x01, 0xff, 0xff, 0xff, NULL					},
 
 	{0   , 0xfe, 0   ,    4, "Lives"				},
-	{0x1a, 0x01, 0x03, 0x00, "1"					},
-	{0x1a, 0x01, 0x03, 0x03, "2"					},
-	{0x1a, 0x01, 0x03, 0x02, "3"					},
-	{0x1a, 0x01, 0x03, 0x01, "4"					},
+	{0x00, 0x01, 0x03, 0x00, "1"					},
+	{0x00, 0x01, 0x03, 0x03, "2"					},
+	{0x00, 0x01, 0x03, 0x02, "3"					},
+	{0x00, 0x01, 0x03, 0x01, "4"					},
 
 	{0   , 0xfe, 0   ,    4, "Difficulty"				},
-	{0x1a, 0x01, 0x0c, 0x00, "Very Easy"				},
-	{0x1a, 0x01, 0x0c, 0x08, "Easy"					},
-	{0x1a, 0x01, 0x0c, 0x0c, "Normal"				},
-	{0x1a, 0x01, 0x0c, 0x04, "Hard"					},
+	{0x00, 0x01, 0x0c, 0x00, "Very Easy"				},
+	{0x00, 0x01, 0x0c, 0x08, "Easy"					},
+	{0x00, 0x01, 0x0c, 0x0c, "Normal"				},
+	{0x00, 0x01, 0x0c, 0x04, "Hard"					},
 
 	{0   , 0xfe, 0   ,    2, "Any Button to Start"			},
-	{0x1a, 0x01, 0x20, 0x00, "No"					},
-	{0x1a, 0x01, 0x20, 0x20, "Yes"					},
+	{0x00, 0x01, 0x20, 0x00, "No"					},
+	{0x00, 0x01, 0x20, 0x20, "Yes"					},
 
 	{0   , 0xfe, 0   ,    2, "Demo Sounds"				},
-	{0x1a, 0x01, 0x40, 0x40, "Off"					},
-	{0x1a, 0x01, 0x40, 0x00, "On"					},
+	{0x00, 0x01, 0x40, 0x40, "Off"					},
+	{0x00, 0x01, 0x40, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"				},
-	{0x1a, 0x01, 0x80, 0x80, "Off"					},
-	{0x1a, 0x01, 0x80, 0x00, "On"					},
+	{0x00, 0x01, 0x80, 0x80, "Off"					},
+	{0x00, 0x01, 0x80, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Flip Screen"				},
-	{0x1b, 0x01, 0x01, 0x01, "Off"					},
-	{0x1b, 0x01, 0x01, 0x00, "On"					},
+	{0x01, 0x01, 0x01, 0x01, "Off"					},
+	{0x01, 0x01, 0x01, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Cabinet"				},
-	{0x1b, 0x01, 0x02, 0x02, "2 Players"				},
-	{0x1b, 0x01, 0x02, 0x00, "4 Players"				},
+	{0x01, 0x01, 0x02, 0x02, "2 Players"				},
+	{0x01, 0x01, 0x02, 0x00, "4 Players"				},
 
 	{0   , 0xfe, 0   ,    2, "Coin Slots"				},
-	{0x1b, 0x01, 0x04, 0x04, "Common"				},
-	{0x1b, 0x01, 0x04, 0x00, "Separate"				},
+	{0x01, 0x01, 0x04, 0x04, "Common"				},
+	{0x01, 0x01, 0x04, 0x00, "Separate"				},
 
 	{0   , 0xfe, 0   ,    2, "Coin Mode"				},
-	{0x1b, 0x01, 0x08, 0x08, "1"					},
-	{0x1b, 0x01, 0x08, 0x00, "2"					},
+	{0x01, 0x01, 0x08, 0x08, "1"					},
+	{0x01, 0x01, 0x08, 0x00, "2"					},
 
 	{0   , 0xfe, 0   ,   16, "Coinage"				},
-	{0x1b, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
-	{0x1b, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
-	{0x1b, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
-	{0x1b, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
-	{0x1b, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
-	{0x1b, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
-	{0x1b, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x00, "Free Play"				},
+	{0x01, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
+	{0x01, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
+	{0x01, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
+	{0x01, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
+	{0x01, 0x01, 0xf0, 0x00, "Free Play"				},
 };
 
 STDDIPINFO(Uccops)
@@ -968,11 +933,6 @@ static struct BurnDIPInfo HookDIPList[]=
 	{0x00, 0xff, 0xff, 0xbf, NULL                             },
 	{0x01, 0xff, 0xff, 0xff, NULL                             },
 	{0x02, 0xff, 0xff, 0xff, NULL                             },
-	{0x03, 0xff, 0xff, 0x01, NULL                             },
-
-	{0   , 0xfe, 0   ,    2, "Speed Hacks"                    },
-	{0x03, 0x01, 0x01, 0x00, "No"                             },
-	{0x03, 0x01, 0x01, 0x01, "Yes"                            },
 
 	{0   , 0xfe, 0   ,    4, "Lives"                          },
 	{0x00, 0x01, 0x03, 0x00, "1"                              },
@@ -1037,293 +997,292 @@ STDDIPINFO(Hook)
 
 static struct BurnDIPInfo NbbatmanDIPList[]=
 {
-	{0x22, 0xff, 0xff, 0x9f, NULL					},
-	{0x23, 0xff, 0xff, 0xff, NULL					},
-	{0x24, 0xff, 0xff, 0xff, NULL					},
-	{0x25, 0xff, 0xff, 0x00, NULL                   },
-	{0x26, 0xff, 0xff, 0x01, NULL                   },
-
-	{0   , 0xfe, 0   ,    2, "Speed Hacks"				},
-	{0x26, 0x01, 0x01, 0x00, "No"					},
-	{0x26, 0x01, 0x01, 0x01, "Yes"					},
+	DIP_OFFSET(0x22)
+	{0x00, 0xff, 0xff, 0x9f, NULL					},
+	{0x01, 0xff, 0xff, 0xff, NULL					},
+	{0x02, 0xff, 0xff, 0xff, NULL					},
+	{0x03, 0xff, 0xff, 0x00, NULL                   },
 
 	{0   , 0xfe, 0   ,    4, "Lives"				},
-	{0x22, 0x01, 0x03, 0x00, "1"					},
-	{0x22, 0x01, 0x03, 0x03, "2"					},
-	{0x22, 0x01, 0x03, 0x02, "3"					},
-	{0x22, 0x01, 0x03, 0x01, "4"					},
+	{0x00, 0x01, 0x03, 0x00, "1"					},
+	{0x00, 0x01, 0x03, 0x03, "2"					},
+	{0x00, 0x01, 0x03, 0x02, "3"					},
+	{0x00, 0x01, 0x03, 0x01, "4"					},
 
 	{0   , 0xfe, 0   ,    4, "Difficulty"				},
-	{0x22, 0x01, 0x0c, 0x08, "Easy"					},
-	{0x22, 0x01, 0x0c, 0x0c, "Normal"				},
-	{0x22, 0x01, 0x0c, 0x04, "Hard"					},
-	{0x22, 0x01, 0x0c, 0x00, "Hardest"				},
+	{0x00, 0x01, 0x0c, 0x08, "Easy"					},
+	{0x00, 0x01, 0x0c, 0x0c, "Normal"				},
+	{0x00, 0x01, 0x0c, 0x04, "Hard"					},
+	{0x00, 0x01, 0x0c, 0x00, "Hardest"				},
 
 	{0   , 0xfe, 0   ,    2, "Any Button to Start"			},
-	{0x22, 0x01, 0x20, 0x20, "No"					},
-	{0x22, 0x01, 0x20, 0x00, "Yes"					},
+	{0x00, 0x01, 0x20, 0x20, "No"					},
+	{0x00, 0x01, 0x20, 0x00, "Yes"					},
 
 	{0   , 0xfe, 0   ,    2, "Demo Sounds"				},
-	{0x22, 0x01, 0x40, 0x40, "Off"					},
-	{0x22, 0x01, 0x40, 0x00, "On"					},
+	{0x00, 0x01, 0x40, 0x40, "Off"					},
+	{0x00, 0x01, 0x40, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"				},
-	{0x22, 0x01, 0x80, 0x80, "Off"					},
-	{0x22, 0x01, 0x80, 0x00, "On"					},
+	{0x00, 0x01, 0x80, 0x80, "Off"					},
+	{0x00, 0x01, 0x80, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Flip Screen"				},
-	{0x23, 0x01, 0x01, 0x01, "Off"					},
-	{0x23, 0x01, 0x01, 0x00, "On"					},
+	{0x01, 0x01, 0x01, 0x01, "Off"					},
+	{0x01, 0x01, 0x01, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Cabinet"				},
-	{0x23, 0x01, 0x02, 0x02, "2 Players"				},
-	{0x23, 0x01, 0x02, 0x00, "4 Players"				},
+	{0x01, 0x01, 0x02, 0x02, "2 Players"				},
+	{0x01, 0x01, 0x02, 0x00, "4 Players"				},
 
 	{0   , 0xfe, 0   ,    2, "Coin Slots"				},
-	{0x23, 0x01, 0x04, 0x04, "Common"				},
-	{0x23, 0x01, 0x04, 0x00, "Separate"				},
+	{0x01, 0x01, 0x04, 0x04, "Common"				},
+	{0x01, 0x01, 0x04, 0x00, "Separate"				},
 
 	{0   , 0xfe, 0   ,    2, "Coin Mode"				},
-	{0x23, 0x01, 0x08, 0x08, "1"					},
-	{0x23, 0x01, 0x08, 0x00, "2"					},
+	{0x01, 0x01, 0x08, 0x08, "1"					},
+	{0x01, 0x01, 0x08, 0x00, "2"					},
 
 	{0   , 0xfe, 0   ,   16, "Coinage"				},
-	{0x23, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
-	{0x23, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
-	{0x23, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
-	{0x23, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
-	{0x23, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
-	{0x23, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
-	{0x23, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
-	{0x23, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
-	{0x23, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
-	{0x23, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
-	{0x23, 0x01, 0xf0, 0x00, "Free Play"				},
+	{0x01, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
+	{0x01, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
+	{0x01, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
+	{0x01, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
+	{0x01, 0x01, 0xf0, 0x00, "Free Play"				},
 
-	{0   , 0xfe, 0   ,    2, "Early SoundCPU emulation mode. (HACK)" },
-	{0x25, 0x01, 0x01, 0x00, "Off"					},
-	{0x25, 0x01, 0x01, 0x01, "On (Reload game after change!)" },
+	{0   , 0xfd, 0   ,    2, "Early SoundCPU emulation mode. (HACK)" },
+	{0x03, 0x01, 0x01, 0x00, "Off"					},
+	{0x03, 0x01, 0x01, 0x01, "On (Reload game after change!)" },
 };
 
 STDDIPINFO(Nbbatman)
 
 static struct BurnDIPInfo Majtitl2DIPList[]=
 {
-	{0x22, 0xff, 0xff, 0x9f, NULL					},
-	{0x23, 0xff, 0xff, 0xfd, NULL					},
-	{0x24, 0xff, 0xff, 0xff, NULL					},
+	DIP_OFFSET(0x22)
+	{0x00, 0xff, 0xff, 0x9f, NULL					},
+	{0x01, 0xff, 0xff, 0xfd, NULL					},
+	{0x02, 0xff, 0xff, 0xff, NULL					},
 
 	{0   , 0xfe, 0   ,    2, "Given Holes/Stroke Play"		},
-	{0x22, 0x01, 0x01, 0x00, "1"					},
-	{0x22, 0x01, 0x01, 0x01, "2"					},
+	{0x00, 0x01, 0x01, 0x00, "1"					},
+	{0x00, 0x01, 0x01, 0x01, "2"					},
 
 	{0   , 0xfe, 0   ,    2, "Given Holes/Match or Skins"		},
-	{0x22, 0x01, 0x02, 0x00, "1"					},
-	{0x22, 0x01, 0x02, 0x02, "2"					},
+	{0x00, 0x01, 0x02, 0x00, "1"					},
+	{0x00, 0x01, 0x02, 0x02, "2"					},
 
 	{0   , 0xfe, 0   ,    2, "Difficulty"				},
-	{0x22, 0x01, 0x04, 0x04, "Normal"				},
-	{0x22, 0x01, 0x04, 0x00, "Hard"					},
+	{0x00, 0x01, 0x04, 0x04, "Normal"				},
+	{0x00, 0x01, 0x04, 0x00, "Hard"					},
 
 	{0   , 0xfe, 0   ,    2, "Joystick Configuration"		},
-	{0x22, 0x01, 0x08, 0x08, "Upright"				},
-	{0x22, 0x01, 0x08, 0x00, "Cocktail"				},
+	{0x00, 0x01, 0x08, 0x08, "Upright"				},
+	{0x00, 0x01, 0x08, 0x00, "Cocktail"				},
 
 	{0   , 0xfe, 0   ,    2, "Number of Joysticks"			},
-	{0x22, 0x01, 0x10, 0x10, "2 Joysticks"				},
-	{0x22, 0x01, 0x10, 0x00, "4 Joysticks"				},
+	{0x00, 0x01, 0x10, 0x10, "2 Joysticks"				},
+	{0x00, 0x01, 0x10, 0x00, "4 Joysticks"				},
 
 	{0   , 0xfe, 0   ,    2, "Any Button to Start"			},
-	{0x22, 0x01, 0x20, 0x20, "No"					},
-	{0x22, 0x01, 0x20, 0x00, "Yes"					},
+	{0x00, 0x01, 0x20, 0x20, "No"					},
+	{0x00, 0x01, 0x20, 0x00, "Yes"					},
 
 	{0   , 0xfe, 0   ,    2, "Demo Sounds"				},
-	{0x22, 0x01, 0x40, 0x40, "Off"					},
-	{0x22, 0x01, 0x40, 0x00, "On"					},
+	{0x00, 0x01, 0x40, 0x40, "Off"					},
+	{0x00, 0x01, 0x40, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"				},
-	{0x22, 0x01, 0x80, 0x80, "Off"					},
-	{0x22, 0x01, 0x80, 0x00, "On"					},
+	{0x00, 0x01, 0x80, 0x80, "Off"					},
+	{0x00, 0x01, 0x80, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Flip Screen"				},
-	{0x23, 0x01, 0x01, 0x01, "Off"					},
-	{0x23, 0x01, 0x01, 0x00, "On"					},
+	{0x01, 0x01, 0x01, 0x01, "Off"					},
+	{0x01, 0x01, 0x01, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Cabinet"				},
-	{0x23, 0x01, 0x02, 0x00, "Upright"				},
-	{0x23, 0x01, 0x02, 0x02, "Cocktail"				},
+	{0x01, 0x01, 0x02, 0x00, "Upright"				},
+	{0x01, 0x01, 0x02, 0x02, "Cocktail"				},
 
 	{0   , 0xfe, 0   ,    2, "Coin Slots"				},
-	{0x23, 0x01, 0x04, 0x04, "Common"				},
-	{0x23, 0x01, 0x04, 0x00, "Separate"				},
+	{0x01, 0x01, 0x04, 0x04, "Common"				},
+	{0x01, 0x01, 0x04, 0x00, "Separate"				},
 
 	{0   , 0xfe, 0   ,    2, "Coin Mode"				},
-	{0x23, 0x01, 0x08, 0x08, "1"					},
-	{0x23, 0x01, 0x08, 0x00, "2"					},
+	{0x01, 0x01, 0x08, 0x08, "1"					},
+	{0x01, 0x01, 0x08, 0x00, "2"					},
 
 	{0   , 0xfe, 0   ,   16, "Coinage"				},
-	{0x23, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
-	{0x23, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
-	{0x23, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
-	{0x23, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
-	{0x23, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
-	{0x23, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
-	{0x23, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
-	{0x23, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
-	{0x23, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
-	{0x23, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
-	{0x23, 0x01, 0xf0, 0x00, "Free Play"				},
+	{0x01, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
+	{0x01, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
+	{0x01, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
+	{0x01, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
+	{0x01, 0x01, 0xf0, 0x00, "Free Play"				},
 
 	{0   , 0xfe, 0   ,    2, "Ticket Dispenser"			},
-	{0x24, 0x01, 0x01, 0x01, "Off"					},
-	{0x24, 0x01, 0x01, 0x00, "On"					},
+	{0x02, 0x01, 0x01, 0x01, "Off"					},
+	{0x02, 0x01, 0x01, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    4, "Points Per Ticket"			},
-	{0x24, 0x01, 0x06, 0x06, "1 Point - 1 Ticket"			},
-	{0x24, 0x01, 0x06, 0x04, "2 Points - 1 Ticket"			},
-	{0x24, 0x01, 0x06, 0x02, "5 Points - 1 Ticket"			},
-	{0x24, 0x01, 0x06, 0x00, "10 Points - 1 Ticket"			},
+	{0x02, 0x01, 0x06, 0x06, "1 Point - 1 Ticket"			},
+	{0x02, 0x01, 0x06, 0x04, "2 Points - 1 Ticket"			},
+	{0x02, 0x01, 0x06, 0x02, "5 Points - 1 Ticket"			},
+	{0x02, 0x01, 0x06, 0x00, "10 Points - 1 Ticket"			},
 
 	{0   , 0xfe, 0   ,    2, "Deltronics Model"			},
-	{0x24, 0x01, 0x80, 0x80, "DL 1275"				},
-	{0x24, 0x01, 0x80, 0x00, "DL 4SS"				},
+	{0x02, 0x01, 0x80, 0x80, "DL 1275"				},
+	{0x02, 0x01, 0x80, 0x00, "DL 4SS"				},
 };
 
 STDDIPINFO(Majtitl2)
 
 static struct BurnDIPInfo Dsoccr94jDIPList[]=
 {
-	{0x22, 0xff, 0xff, 0xbf, NULL					},
-	{0x23, 0xff, 0xff, 0xff, NULL					},
-	{0x24, 0xff, 0xff, 0xff, NULL					},
+	DIP_OFFSET(0x22)
+	{0x00, 0xff, 0xff, 0xbf, NULL					},
+	{0x01, 0xff, 0xff, 0xff, NULL					},
+	{0x02, 0xff, 0xff, 0xff, NULL					},
 
 	{0   , 0xfe, 0   ,    4, "Time"					},
-	{0x22, 0x01, 0x03, 0x00, "1:30"					},
-	{0x22, 0x01, 0x03, 0x03, "2:00"					},
-	{0x22, 0x01, 0x03, 0x02, "2:30"					},
-	{0x22, 0x01, 0x03, 0x01, "3:00"					},
+	{0x00, 0x01, 0x03, 0x00, "1:30"					},
+	{0x00, 0x01, 0x03, 0x03, "2:00"					},
+	{0x00, 0x01, 0x03, 0x02, "2:30"					},
+	{0x00, 0x01, 0x03, 0x01, "3:00"					},
 
 	{0   , 0xfe, 0   ,    4, "Difficulty"				},
-	{0x22, 0x01, 0x0c, 0x00, "Very Easy"				},
-	{0x22, 0x01, 0x0c, 0x08, "Easy"					},
-	{0x22, 0x01, 0x0c, 0x0c, "Normal"				},
-	{0x22, 0x01, 0x0c, 0x04, "Hard"					},
+	{0x00, 0x01, 0x0c, 0x00, "Very Easy"				},
+	{0x00, 0x01, 0x0c, 0x08, "Easy"					},
+	{0x00, 0x01, 0x0c, 0x0c, "Normal"				},
+	{0x00, 0x01, 0x0c, 0x04, "Hard"					},
 
 	{0   , 0xfe, 0   ,    2, "Game Mode"				},
-	{0x22, 0x01, 0x10, 0x10, "Match Mode"				},
-	{0x22, 0x01, 0x10, 0x00, "Power Mode"				},
+	{0x00, 0x01, 0x10, 0x10, "Match Mode"				},
+	{0x00, 0x01, 0x10, 0x00, "Power Mode"				},
 
 	{0   , 0xfe, 0   ,    2, "Starting Button"			},
-	{0x22, 0x01, 0x20, 0x00, "Button 1"				},
-	{0x22, 0x01, 0x20, 0x20, "Start Button"				},
+	{0x00, 0x01, 0x20, 0x00, "Button 1"				},
+	{0x00, 0x01, 0x20, 0x20, "Start Button"				},
 
 	{0   , 0xfe, 0   ,    2, "Demo Sounds"				},
-	{0x22, 0x01, 0x40, 0x40, "Off"					},
-	{0x22, 0x01, 0x40, 0x00, "On"					},
+	{0x00, 0x01, 0x40, 0x40, "Off"					},
+	{0x00, 0x01, 0x40, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"				},
-	{0x22, 0x01, 0x80, 0x80, "Off"					},
-	{0x22, 0x01, 0x80, 0x00, "On"					},
+	{0x00, 0x01, 0x80, 0x80, "Off"					},
+	{0x00, 0x01, 0x80, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Flip Screen"				},
-	{0x23, 0x01, 0x01, 0x01, "Off"					},
-	{0x23, 0x01, 0x01, 0x00, "On"					},
+	{0x01, 0x01, 0x01, 0x01, "Off"					},
+	{0x01, 0x01, 0x01, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Cabinet"				},
-	{0x23, 0x01, 0x02, 0x02, "2 Players"				},
-	{0x23, 0x01, 0x02, 0x00, "4 Players"				},
+	{0x01, 0x01, 0x02, 0x02, "2 Players"				},
+	{0x01, 0x01, 0x02, 0x00, "4 Players"				},
 
 	{0   , 0xfe, 0   ,    2, "Coin Slots"				},
-	{0x23, 0x01, 0x04, 0x04, "Common"				},
-	{0x23, 0x01, 0x04, 0x00, "Separate"				},
+	{0x01, 0x01, 0x04, 0x04, "Common"				},
+	{0x01, 0x01, 0x04, 0x00, "Separate"				},
 
 	{0   , 0xfe, 0   ,    2, "Coin Mode"				},
-	{0x23, 0x01, 0x08, 0x08, "1"					},
-	{0x23, 0x01, 0x08, 0x00, "2"					},
+	{0x01, 0x01, 0x08, 0x08, "1"					},
+	{0x01, 0x01, 0x08, 0x00, "2"					},
 
 	{0   , 0xfe, 0   ,   16, "Coinage"				},
-	{0x23, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
-	{0x23, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
-	{0x23, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
-	{0x23, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
-	{0x23, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
-	{0x23, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
-	{0x23, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
-	{0x23, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
-	{0x23, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
-	{0x23, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
-	{0x23, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
-	{0x23, 0x01, 0xf0, 0x00, "Free Play"				},
+	{0x01, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
+	{0x01, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
+	{0x01, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
+	{0x01, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
+	{0x01, 0x01, 0xf0, 0x00, "Free Play"				},
 
 	{0   , 0xfe, 0   ,    4, "Player Power"				},
-	{0x24, 0x01, 0x03, 0x00, "500"					},
-	{0x24, 0x01, 0x03, 0x03, "1000"					},
-	{0x24, 0x01, 0x03, 0x01, "1500"					},
-	{0x24, 0x01, 0x03, 0x02, "2000"					},
+	{0x02, 0x01, 0x03, 0x00, "500"					},
+	{0x02, 0x01, 0x03, 0x03, "1000"					},
+	{0x02, 0x01, 0x03, 0x01, "1500"					},
+	{0x02, 0x01, 0x03, 0x02, "2000"					},
 };
 
 STDDIPINFO(Dsoccr94j)
 
 static struct BurnDIPInfo PsoldierDIPList[]=
 {
-	{0x1a, 0xff, 0xff, 0x9f, NULL					},
-	{0x1b, 0xff, 0xff, 0xfd, NULL					},
+	DIP_OFFSET(0x1a)
+	{0x00, 0xff, 0xff, 0x9f, NULL					},
+	{0x01, 0xff, 0xff, 0xfd, NULL					},
 
 	{0   , 0xfe, 0   ,    2, "Any Button to Start"			},
-	{0x1a, 0x01, 0x20, 0x20, "No"					},
-	{0x1a, 0x01, 0x20, 0x00, "Yes"					},
+	{0x00, 0x01, 0x20, 0x20, "No"					},
+	{0x00, 0x01, 0x20, 0x00, "Yes"					},
 
 	{0   , 0xfe, 0   ,    2, "Demo Sounds"				},
-	{0x1a, 0x01, 0x40, 0x40, "Off"					},
-	{0x1a, 0x01, 0x40, 0x00, "On"					},
+	{0x00, 0x01, 0x40, 0x40, "Off"					},
+	{0x00, 0x01, 0x40, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Service Mode"				},
-	{0x1a, 0x01, 0x80, 0x80, "Off"					},
-	{0x1a, 0x01, 0x80, 0x00, "On"					},
+	{0x00, 0x01, 0x80, 0x80, "Off"					},
+	{0x00, 0x01, 0x80, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Flip Screen"				},
-	{0x1b, 0x01, 0x01, 0x01, "Off"					},
-	{0x1b, 0x01, 0x01, 0x00, "On"					},
+	{0x01, 0x01, 0x01, 0x01, "Off"					},
+	{0x01, 0x01, 0x01, 0x00, "On"					},
 
 	{0   , 0xfe, 0   ,    2, "Coin Slots"				},
-	{0x1b, 0x01, 0x04, 0x04, "Common"				},
-	{0x1b, 0x01, 0x04, 0x00, "Separate"				},
+	{0x01, 0x01, 0x04, 0x04, "Common"				},
+	{0x01, 0x01, 0x04, 0x00, "Separate"				},
 
 	{0   , 0xfe, 0   ,    2, "Coin Mode"				},
-	{0x1b, 0x01, 0x08, 0x08, "1"					},
-	{0x1b, 0x01, 0x08, 0x00, "2"					},
+	{0x01, 0x01, 0x08, 0x08, "1"					},
+	{0x01, 0x01, 0x08, 0x00, "2"					},
 
 	{0   , 0xfe, 0   ,   16, "Coinage"				},
-	{0x1b, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
-	{0x1b, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
-	{0x1b, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
-	{0x1b, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
-	{0x1b, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
-	{0x1b, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
-	{0x1b, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
-	{0x1b, 0x01, 0xf0, 0x00, "Free Play"				},
+	{0x01, 0x01, 0xf0, 0xa0, "6 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xb0, "5 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xc0, "4 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xd0, "3 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0xe0, "2 Coins 1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x10, "2 Coins to Start/1 to Continue"	},
+	{0x01, 0x01, 0xf0, 0x30, "3 Coins 2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x20, "4 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0xf0, "1 Coin  1 Credits"			},
+	{0x01, 0x01, 0xf0, 0x40, "2 Coins 3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x90, "1 Coin  2 Credits"			},
+	{0x01, 0x01, 0xf0, 0x80, "1 Coin  3 Credits"			},
+	{0x01, 0x01, 0xf0, 0x70, "1 Coin  4 Credits"			},
+	{0x01, 0x01, 0xf0, 0x60, "1 Coin  5 Credits"			},
+	{0x01, 0x01, 0xf0, 0x50, "1 Coin  6 Credits"			},
+	{0x01, 0x01, 0xf0, 0x00, "Free Play"				},
 };
 
 STDDIPINFO(Psoldier)
@@ -1359,13 +1318,6 @@ static void m92YM2151IRQHandler(INT32 nStatus)
 
 static UINT8 __fastcall m92ReadByte(UINT32 address)
 {
-	if ((address & ~0x1ffU) == (m92_speedhack_address & ~0x1ffU)) {
-		if (DrvSpeedHack && address == m92_speedhack_address && VezGetPC(0) == m92_speedhack_pc) {
-			VezRunEnd();
-		}
-		return DrvV33RAM[address - 0xe0000];
-	}
-
 	if ((address & 0xff800) == 0xf8800 )
 		return DrvPalRAM[ address - 0xf8800 + PalBank ];
 
@@ -1742,9 +1694,7 @@ static INT32 MemIndex(INT32 gfxlen1, INT32 gfxlen2)
 	DrvV33ROM 	= Next; Next += 0x180000;
 	DrvV30ROM	= Next; Next += 0x020000;
 	DrvGfxROM0	= Next; Next += gfxlen1 * 2;
-	DrvGfxUsage0	= (UINT16*)Next; Next += gfxlen1 / 2;
 	DrvGfxROM1	= Next; Next += gfxlen2 * 2;
-	DrvGfxUsage1	= (UINT16*)Next; Next += gfxlen2 / 4;
 	MSM6295ROM	= Next; // ppan
 	DrvSndROM	= Next; Next += 0x180000;
 
@@ -1780,36 +1730,6 @@ static INT32 MemIndex(INT32 gfxlen1, INT32 gfxlen2)
 
 	MemEnd		= Next;
 	return 0;
-}
-
-static void BuildTileUsage(INT32 gfxlen)
-{
-	const INT32 rows = (gfxlen * 2) / 8;
-
-	for (INT32 row = 0; row < rows; row++) {
-		const UINT8 *source = DrvGfxROM0 + row * 8;
-		UINT16 usage = 0;
-
-		for (INT32 x = 0; x < 8; x++) {
-			usage |= (UINT16)(1U << (source[x] & 0x0f));
-		}
-		DrvGfxUsage0[row] = usage;
-	}
-}
-
-static void BuildSpriteUsage(INT32 gfxlen)
-{
-	const INT32 rows = (gfxlen * 2) / 16;
-
-	for (INT32 row = 0; row < rows; row++) {
-		const UINT8 *source = DrvGfxROM1 + row * 16;
-		UINT16 usage = 0;
-
-		for (INT32 x = 0; x < 16; x++) {
-			usage |= (UINT16)(1U << (source[x] & 0x0f));
-		}
-		DrvGfxUsage1[row] = usage;
-	}
 }
 
 static INT32 RomLoad(INT32 v33off, INT32 gfxlen0, INT32 gfxlen1, INT32 gfxtype1, INT32 eep)
@@ -1900,10 +1820,6 @@ static INT32 DrvInit(INT32 (*pRomLoadCallback)(), const UINT8 *sound_decrypt_tab
 		VezMapArea(0xe0000, 0xeffff, 0, DrvV33RAM);
 		VezMapArea(0xe0000, 0xeffff, 1, DrvV33RAM);
 		VezMapArea(0xe0000, 0xeffff, 2, DrvV33RAM);
-		if (m92_speedhack_address != ~0U) {
-			const UINT32 page = m92_speedhack_address & ~0x1ffU;
-			VezMemCallback(page, page + 0x1ff, 0);
-		}
 		VezMapArea(0xf8000, 0xf87ff, 0, DrvSprRAM);
 		VezMapArea(0xf8000, 0xf87ff, 1, DrvSprRAM);
 		VezMapArea(0xff800, 0xfffff, 0, DrvV33ROM + 0x7f800);  // vectors?
@@ -1932,8 +1848,6 @@ static INT32 DrvInit(INT32 (*pRomLoadCallback)(), const UINT8 *sound_decrypt_tab
 
 	graphics_mask[0] = ((gfxlen1 * 2) - 1) / (8 * 8);
 	graphics_mask[1] = ((gfxlen2 * 2) - 1) / (16 * 16);
-	BuildTileUsage(gfxlen1);
-	BuildSpriteUsage(gfxlen2);
 
 	BurnYM2151InitBuffered(3579545, 1, NULL, 0);
 	YM2151SetIrqHandler(0, &m92YM2151IRQHandler);
@@ -1947,8 +1861,6 @@ static INT32 DrvInit(INT32 (*pRomLoadCallback)(), const UINT8 *sound_decrypt_tab
 	MSM6295SetRoute(0, 1.00, BURN_SND_ROUTE_BOTH);
 
 	GenericTilesInit();
-	M92BuildPixelActions();
-	M92Threads.Configure();
 
 	DrvDoReset();
 
@@ -1957,7 +1869,6 @@ static INT32 DrvInit(INT32 (*pRomLoadCallback)(), const UINT8 *sound_decrypt_tab
 
 static INT32 DrvExit()
 {
-	M92Threads.Shutdown();
 	GenericTilesExit();
 
 	BurnYM2151Exit();
@@ -1977,250 +1888,127 @@ static INT32 DrvExit()
 	m92_ok_to_blank = 0;
 	no_palbank = 0;
 	leaguemna = 0;
-	m92_speedhack_address = ~0U;
-	m92_speedhack_pc = ~0U;
 
 	return 0;
 }
 
-static void RenderTilePrio(UINT16 *dest, UINT8 *gfx, INT32 code, INT32 color, INT32 sx, INT32 sy, INT32 flipx, INT32 flipy, INT32 width, INT32 height, UINT8 *pri, INT32 prio, INT32 clipStart, INT32 clipFinish)
+static void RenderTilePrio(UINT16 *dest, UINT8 *gfx, INT32 code, INT32 color, INT32 sx, INT32 sy, INT32 flipx, INT32 flipy, INT32 width, INT32 height, UINT8 *pri, INT32 prio)
 {
-	if (sx <= (0-width) || sx >= nScreenWidth || sy <= (0-height) || sy >= nScreenHeight || sy + height <= clipStart || sy >= clipFinish) return;
+	if (sx <= (0-width) || sx >= nScreenWidth || sy <= (0-height) || sy >= nScreenHeight) return;
+
+	INT32 flip = 0;
+	if (flipy) flip |= (height - 1) * width;
+	if (flipx) flip |= width - 1;
 
 	gfx += code * width * height;
 
-	const UINT32 priorityMask = (UINT32)prio | (1U << 31); // always on!
-	const bool blockPriorityOne = (priorityMask & 2) != 0;
+	prio |= 1 << 31; // always on!
 
-	if (sx >= 0 && sx + width <= nScreenWidth && sy >= clipStart && sy + height <= clipFinish) {
-		for (INT32 y = 0; y < height; y++) {
-			const INT32 sourceRow = flipy ? (height - 1 - y) : y;
-			const UINT16 usage = DrvGfxUsage1[code * height + sourceRow];
-			if (!(usage & 0xfffe)) continue;
+	for (INT32 y = 0; y < height; y++, sy++) {
+		if (sy < 0 || sy >= nScreenHeight) continue;
 
-			const INT32 row = (sy + y) * nScreenWidth + sx;
-			const INT32 sourceStep = flipx ? -1 : 1;
-			const UINT8 *source = gfx + sourceRow * width;
-			if (flipx) source += width - 1;
-			UINT16 *destRow = dest + row;
-			UINT8 *priorityRow = pri + row;
+		INT32 row = sy * nScreenWidth;
 
-			if (usage & 1) {
-				for (INT32 x = 0; x < width; x++) {
-					const INT32 pxl = *source;
-					if (x != width - 1) source += sourceStep;
-					if (pxl == 0) continue;
+		for (INT32 x = 0; x < width; x++, sx++) {
+			if (sx < 0 || sx >= nScreenWidth) continue;
 
-					const UINT8 priority = priorityRow[x] & 0x1f;
-					if (priority != 0x1f && (!blockPriorityOne || priority != 1)) {
-						destRow[x] = pxl | color;
-					}
-					priorityRow[x] |= 0x1f;
-				}
-			} else {
-				for (INT32 x = 0; x < width; x++) {
-					const INT32 pxl = *source;
-					if (x != width - 1) source += sourceStep;
-					const UINT8 priority = priorityRow[x] & 0x1f;
-					if (priority != 0x1f && (!blockPriorityOne || priority != 1)) {
-						destRow[x] = pxl | color;
-					}
-					priorityRow[x] |= 0x1f;
-				}
+			INT32 pxl = gfx[((y * width) + x) ^ flip];
+
+			if (pxl == 0) continue;
+
+			if ((prio & (1 << (pri[row + sx] & 0x1f))) == 0) {
+				dest[row + sx] = pxl | color;
 			}
-		}
-		return;
-	}
-
-	const INT32 firstX = (sx < 0) ? -sx : 0;
-	const INT32 lastX = (sx + width > nScreenWidth) ? nScreenWidth - sx : width;
-
-	for (INT32 y = 0; y < height; y++) {
-		const INT32 screenY = sy + y;
-		if (screenY < clipStart || screenY >= clipFinish) continue;
-		const INT32 sourceRow = flipy ? (height - 1 - y) : y;
-		const UINT16 usage = DrvGfxUsage1[code * height + sourceRow];
-		if (!(usage & 0xfffe)) continue;
-
-		const INT32 sourceStep = flipx ? -1 : 1;
-		const INT32 firstSourceX = flipx ? width - 1 - firstX : firstX;
-		const INT32 pixelCount = lastX - firstX;
-		const UINT8 *source = gfx + sourceRow * width + firstSourceX;
-		UINT16 *destRow = dest + screenY * nScreenWidth + sx + firstX;
-		UINT8 *priorityRow = pri + screenY * nScreenWidth + sx + firstX;
-
-		if (usage & 1) {
-			for (INT32 x = 0; x < pixelCount; x++) {
-				const INT32 pxl = *source;
-				if (x != pixelCount - 1) source += sourceStep;
-				if (pxl == 0) continue;
-
-				const UINT8 priority = priorityRow[x] & 0x1f;
-				if (priority != 0x1f && (!blockPriorityOne || priority != 1)) {
-					destRow[x] = pxl | color;
-				}
-				priorityRow[x] |= 0x1f;
-			}
-		} else {
-			for (INT32 x = 0; x < pixelCount; x++) {
-				const INT32 pxl = *source;
-				if (x != pixelCount - 1) source += sourceStep;
-				const UINT8 priority = priorityRow[x] & 0x1f;
-				if (priority != 0x1f && (!blockPriorityOne || priority != 1)) {
-					destRow[x] = pxl | color;
-				}
-				priorityRow[x] |= 0x1f;
-			}
-		}
-	}
-}
-
-struct M92SpriteEntry {
-	INT32 y;
-	INT32 x;
-	INT32 priority;
-	INT32 priorityMask;
-	INT32 code;
-	INT32 color;
-	INT32 flipx;
-	INT32 flipy;
-	INT32 yMulti;
-	INT32 xMulti;
-};
-
-static void draw_sprite_entry(const M92SpriteEntry *entry, INT32 clipStart, INT32 clipFinish)
-{
-	const INT32 top = entry->y - (entry->yMulti - 1) * 16;
-	const INT32 bottom = entry->y + 16;
-	if (bottom <= clipStart || top >= clipFinish || bottom <= 0 || top >= nScreenHeight) return;
-
-	INT32 x = entry->x;
-
-	if (entry->flipx) x += 16 * (entry->xMulti - 1);
-
-	for (INT32 j = 0; j < entry->xMulti; j++)
-	{
-		INT32 s_ptr = j * 8;
-		if (!entry->flipy) s_ptr += entry->yMulti - 1;
-
-		x &= 0x1ff;
-
-		for (INT32 i = 0; i < entry->yMulti; i++)
-		{
-			RenderTilePrio(pTransDraw, DrvGfxROM1, (entry->code + s_ptr) & graphics_mask[1],
-				entry->color << 4, x, entry->y - i * 16, entry->flipx, entry->flipy,
-				16, 16, RamPrioBitmap, entry->priorityMask, clipStart, clipFinish);
-			if (x > 0x1f0) {
-				RenderTilePrio(pTransDraw, DrvGfxROM1, (entry->code + s_ptr) & graphics_mask[1],
-					entry->color << 4, x - 512, entry->y - i * 16, entry->flipx,
-					entry->flipy, 16, 16, RamPrioBitmap, entry->priorityMask, clipStart, clipFinish);
-			}
-
-			if (entry->flipy) s_ptr++; else s_ptr--;
+			pri[row + sx] |= 0x1f;
 		}
 
-		if (entry->flipx) x -= 16; else x += 16;
-	}
-}
-
-struct M92SpriteDrawContext {
-	M92SpriteEntry *entries;
-	INT16 *priorityHead;
-	INT16 *priorityNext;
-};
-
-static void DrawSpriteRows(void *opaque, INT32 begin, INT32 end)
-{
-	M92SpriteDrawContext *context = (M92SpriteDrawContext*)opaque;
-
-	for (INT32 priority = 0; priority < 8; priority++) {
-		for (INT32 i = context->priorityHead[priority]; i >= 0; i = context->priorityNext[i]) {
-			draw_sprite_entry(&context->entries[i], begin, end);
-		}
+		sx -= width;
 	}
 }
 
 static void draw_sprites()
 {
 	UINT16 *ram = (UINT16*)DrvSprBuf;
-	M92SpriteEntry entries[256];
-	INT16 priorityHead[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
-	INT16 priorityTail[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
-	INT16 priorityNext[256];
-	INT32 entryCount = 0;
-	INT32 start_offs = (m92_kludge == 3) ? 4 : 0; // ppan: first word is sprite count
-	INT32 end_offs = m92_sprite_list;
 
-	if (m92_kludge == 3) {
-		end_offs = (BURN_ENDIAN_SWAP_INT16(ram[0]) & 0xff) * 4 + 4; // +4 because offs <= amount in MAME
-	}
-
-	for (INT32 offs = start_offs; offs < end_offs && entryCount < 256; )
+	for (INT32 k=0; k<8; k++)
 	{
-		const INT32 entryIndex = entryCount++;
-		M92SpriteEntry *entry = &entries[entryIndex];
-		const UINT16 word0 = BURN_ENDIAN_SWAP_INT16(ram[offs + 0]);
-		const UINT16 word1 = BURN_ENDIAN_SWAP_INT16(ram[offs + 1]);
-		const UINT16 word2 = BURN_ENDIAN_SWAP_INT16(ram[offs + 2]);
-		const UINT16 word3 = BURN_ENDIAN_SWAP_INT16(ram[offs + 3]);
-
-		if (m92_kludge == 3) { // ppan - independent sprite offsets
-			entry->y = ((384 - 16 - (word0 & 0x1ff)) & 0x1ff) - 8;
-			entry->x = (word3 & 0x1ff) - 96;
-			entry->y -= 135; // relative to background: up 15 pixels (matches MAME ppan)
-			entry->x += 18;  // +5 relative offset + 13 global shift right
-			entry->y &= 0x1ff;
-		} else {
-			entry->y = (((384 - 16 - (word0 & 0x1ff)) - nScreenOffsets[1]) & 0x1ff) - 8;
-			entry->x = ((word3 & 0x1ff) - nScreenOffsets[0]) - 96;
+		INT32 start_offs = (m92_kludge == 3) ? 4 : 0; // ppan: first word is sprite count
+		INT32 end_offs = m92_sprite_list;
+		if (m92_kludge == 3) {
+			end_offs = (BURN_ENDIAN_SWAP_INT16(ram[0]) & 0xff) * 4 + 4; // +4 because offs <= amount in MAME
 		}
 
-		entry->priority = (word0 & 0xe000) >> 13;
-		entry->priorityMask = (~word2 >> 6) & 2;
-		entry->code = word1;
-		entry->color = word2 & 0x007f;
-		entry->flipx = word2 & 0x0100;
-		entry->flipy = word2 & 0x0200;
-		entry->yMulti = 1 << ((word0 >> 9) & 3);
-		entry->xMulti = 1 << ((word0 >> 11) & 3);
-		priorityNext[entryIndex] = -1;
-		if (priorityTail[entry->priority] >= 0) {
-			priorityNext[priorityTail[entry->priority]] = (INT16)entryIndex;
-		} else {
-			priorityHead[entry->priority] = (INT16)entryIndex;
-		}
-		priorityTail[entry->priority] = (INT16)entryIndex;
+		for (INT32 offs = start_offs; offs < end_offs; )
+		{
+			INT32 y;
+			INT32 x;
 
-		offs += 4 * entry->xMulti;
+			if (m92_kludge == 3) { // ppan - independent sprite offsets
+				y = ((384 - 16 - (BURN_ENDIAN_SWAP_INT16(ram[offs+0]) & 0x1ff)) & 0x1ff) - 8;
+				x = (BURN_ENDIAN_SWAP_INT16(ram[offs+3]) & 0x1ff) - 96;
+				y -= 135; // relative to background: up 15 pixels (matches MAME ppan)
+				x += 18;  // +5 relative offset + 13 global shift right
+				y &= 0x1ff;
+			} else {
+				y = (((384 - 16 - (BURN_ENDIAN_SWAP_INT16(ram[offs+0]) & 0x1ff)) - nScreenOffsets[1]) & 0x1ff) - 8;
+				x = ((BURN_ENDIAN_SWAP_INT16(ram[offs+3]) & 0x1ff) - nScreenOffsets[0]) - 96;
+			}
+
+			INT32 pri_s  = (BURN_ENDIAN_SWAP_INT16(ram[offs+0]) & 0xe000) >> 13;
+			INT32 pri_b  = (~BURN_ENDIAN_SWAP_INT16(ram[offs+2]) >> 6) & 2;
+			INT32 code   =  BURN_ENDIAN_SWAP_INT16(ram[offs+1]);
+			INT32 color  =  BURN_ENDIAN_SWAP_INT16(ram[offs+2]) & 0x007f;
+
+			INT32 flipx  =  BURN_ENDIAN_SWAP_INT16(ram[offs+2]) & 0x0100;
+			INT32 flipy  =  BURN_ENDIAN_SWAP_INT16(ram[offs+2]) & 0x0200;
+			INT32 y_multi= 1 << ((BURN_ENDIAN_SWAP_INT16(ram[offs+0]) >>  9) & 3);
+			INT32 x_multi= 1 << ((BURN_ENDIAN_SWAP_INT16(ram[offs+0]) >> 11) & 3);
+
+			offs += 4 * x_multi;
+			if (pri_s != k) continue;
+	
+			if (flipx) x+=16 * (x_multi - 1);
+
+			for (INT32 j = 0; j < x_multi; j++)
+			{
+				INT32 s_ptr = j * 8;
+				if (!flipy) s_ptr += y_multi-1;
+
+				x &= 0x1ff;
+
+				for (INT32 i=0; i<y_multi; i++)
+				{
+					RenderTilePrio(pTransDraw, DrvGfxROM1, (code + s_ptr) & graphics_mask[1], color << 4, x    , y-i*16, flipx, flipy, 16, 16, RamPrioBitmap, pri_b);
+					if (x > 0x1f0) RenderTilePrio(pTransDraw, DrvGfxROM1, (code + s_ptr) & graphics_mask[1], color << 4, x-512, y-i*16, flipx, flipy, 16, 16, RamPrioBitmap, pri_b);
+
+					if (flipy) s_ptr++; else s_ptr--;
+				}
+
+				if (flipx) x-=16; else x+=16;
+			}
+		}
 	}
-
-	M92SpriteDrawContext context = { entries, priorityHead, priorityNext };
-	M92Threads.ParallelFor(nScreenHeight, 64, DrawSpriteRows, &context);
 }
 
-static void draw_layer_byline(INT32 start, INT32 finish, INT32 layer, INT32 drawPriority0, INT32 drawPriority1)
+static void draw_layer_byline(INT32 start, INT32 finish, INT32 layer, INT32 forcelayer)
 {
 	struct _m92_layer *ptr = m92_layers[layer];
 
 	if (ptr->enable == 0) return;
 
 	INT32 wide = ptr->wide;
-	const INT32 wideMask = wide - 1;
 	INT32 scrolly = (ptr->scrolly + 136 - nScreenOffsets[1]) & 0x1ff;
 	INT32 scrollx = ((((ptr->enable_rowscroll) ? 0 : ptr->scrollx) - nScreenOffsets[0]) - (2 * layer - ((wide & 0x80)<<1))) + 80;
 
 	if (m92_kludge == 3) scrollx -= 13; // ppan - shift background right a bit more
 
-	UINT16 priority0Mask[3];
-	UINT16 priority1Mask[3];
-	UINT16 visibleMask[3];
-	const UINT8 (*pixelAction)[16] = M92PixelAction[layer][drawPriority0 != 0][drawPriority1 != 0];
+	const UINT16 transmask[3][3][2] = { // layer, group, value
+		{ { 0xffff, 0x0001 }, { 0x00ff, 0xff01 }, { 0x0001, 0xffff } },
+		{ { 0xffff, 0x0001 }, { 0x00ff, 0xff01 }, { 0x0001, 0xffff } },
+		{ { 0xffff, 0x0000 }, { 0x00ff, 0xff00 }, { 0x0001, 0xfffe } }
+	};
 
-	for (INT32 group = 0; group < 3; group++) {
-		priority0Mask[group] = drawPriority0 ? M92TransMask[layer][group][1] : 0xffff;
-		priority1Mask[group] = drawPriority1 ? M92TransMask[layer][group][0] : 0xffff;
-		visibleMask[group] = (~priority0Mask[group] | ~priority1Mask[group]) & 0xffff;
-	}
+	INT32 priority = forcelayer^1;
 
 	for (INT32 sy = start; sy < finish; sy++)
 	{
@@ -2231,18 +2019,10 @@ static void draw_layer_byline(INT32 start, INT32 finish, INT32 layer, INT32 draw
 		if (ptr->enable_rowscroll) scrollx_1 += BURN_ENDIAN_SWAP_INT16(ptr->scroll[(sy+scrolly)&0x1ff]);
 		INT32 scrolly_1 = (scrolly + sy) & 0x1ff;
 		INT32 romoff_1 = (scrolly_1 & 0x07) << 3;
-		const INT32 tileRow = (scrolly_1 >> 3) * wide;
-		const INT32 xOffset = scrollx_1 & 0x07;
-		INT32 tileX = scrollx_1;
-		INT32 tileColumn = (tileX >= 0) ? (tileX >> 3) : -((-tileX) >> 3);
 
 		for (INT32 sx = 0; sx < nScreenWidth + 8; sx+=8)
 		{
-			const INT32 currentTileColumn = tileColumn;
-			if (tileX >= 0 || tileX <= -8) tileColumn++;
-			tileX += 8;
-
-			INT32 offs  = tileRow + (currentTileColumn & wideMask);
+			INT32 offs  = ((scrolly_1 / 8) * wide) + (((scrollx_1 + sx) / 8) & (wide - 1));
 			INT32 attr  = BURN_ENDIAN_SWAP_INT16(ptr->vram[(offs * 2) + 1]);
 			INT32 code  = BURN_ENDIAN_SWAP_INT16(ptr->vram[(offs * 2) + 0]) | ((attr & 0x8000) << 1);
 			INT32 color =(attr & 0x007f) << 4;
@@ -2253,172 +2033,47 @@ static void draw_layer_byline(INT32 start, INT32 finish, INT32 layer, INT32 draw
 			if (attr & 0x0180) group = (attr & 0x0100) ? 2 : 1;
 
 			{
+				INT32 x_xor = 0;
 				INT32 romoff = romoff_1;
 				if (flipy) romoff ^= 0x38;
+				if (flipx) x_xor = 7;
 
-				const INT32 tileCode = code & graphics_mask[0];
-				if (!(DrvGfxUsage0[tileCode * 8 + (romoff >> 3)] & visibleMask[group])) continue;
-				const UINT8 *actions = pixelAction[group];
+				UINT8 *rom = DrvGfxROM0 + ((code & graphics_mask[0]) * 0x40) + romoff;
+				UINT32 mask = transmask[layer][group][forcelayer];
 
-				const UINT8 *rom = DrvGfxROM0 + (tileCode * 0x40) + romoff;
-				const INT32 sourceStep = flipx ? -1 : 1;
-				if (flipx) rom += 7;
+				INT32 xx = sx - (scrollx_1&0x7);
 
-				INT32 xx = sx - xOffset;
+				for (INT32 x = 0; x < 8; x++, xx++) {
+					if (xx < 0 || xx >= nScreenWidth) continue;
 
-				if (xx >= 0 && xx + 8 <= nScreenWidth) {
-					for (INT32 x = 0; x < 8; x++) {
-						INT32 pxl = *rom & 0x0f;
-						if (x != 7) rom += sourceStep;
-						const UINT8 action = actions[pxl];
+					INT32 pxl = (rom[x ^ x_xor]&0x0f);
+					if (mask & (1 << pxl)) continue;
 
-						if (action & 1) {
-							dest[xx + x] = pxl | color;
-						}
-						if (action & 2) {
-							pri[xx + x] |= 1;
-						}
-					}
-				} else {
-					for (INT32 x = 0; x < 8; x++, xx++) {
-						INT32 pxl = *rom & 0x0f;
-						if (x != 7) rom += sourceStep;
-						if (xx < 0 || xx >= nScreenWidth) continue;
-
-						const UINT8 action = actions[pxl];
-
-						if (action & 1) {
-							dest[xx] = pxl | color;
-						}
-						if (action & 2) {
-							pri[xx] |= 1;
-						}
-					}
+					dest[xx] = pxl | color;
+					pri[xx] |= priority;
 				}
 			}
 		}
 	}
 }
 
-static void DrawLayersRange(INT32 start, INT32 finish)
+static void DrawLayers(INT32 start, INT32 finish)
 {
 	memset(RamPrioBitmap + (start * nScreenWidth), 0, nScreenWidth * (finish - start)); // clear priority
 
 	if (~nBurnLayer & 1) memset(pTransDraw + (start * nScreenWidth), 0, nScreenWidth * (finish - start) * sizeof(INT16));
 
 	if (~pf_control[3][4] & 0x10) {
-		if (nBurnLayer & 1) draw_layer_byline(start, finish, 2, 1, 1);
+		if (nBurnLayer & 1) draw_layer_byline(start, finish, 2, 1);
+		if (nBurnLayer & 1) draw_layer_byline(start, finish, 2, 0);
 	} else {
 		memset(pTransDraw + (start * nScreenWidth), 0, nScreenWidth * (finish - start) * sizeof(INT16));
 	}
 
-	if (nBurnLayer & 2) draw_layer_byline(start, finish, 1, 1, 1);
-	if (nBurnLayer & 12) draw_layer_byline(start, finish, 0, nBurnLayer & 4, nBurnLayer & 8);
-}
-
-struct M92DrawLayersContext {
-	INT32 start;
-};
-
-static void DrawLayersRows(void *opaque, INT32 begin, INT32 end)
-{
-	M92DrawLayersContext *context = (M92DrawLayersContext*)opaque;
-	DrawLayersRange(context->start + begin, context->start + end);
-}
-
-static void DrawLayers(INT32 start, INT32 finish)
-{
-	M92DrawLayersContext context = { start };
-	M92Threads.ParallelFor(finish - start, 32, DrawLayersRows, &context);
-}
-
-struct M92TransferContext {
-	UINT16 *source;
-	UINT8 *destination;
-	UINT32 *palette;
-	INT32 width;
-	INT32 pitch;
-	INT32 bytesPerPixel;
-};
-
-static void M92TransferRows(void *opaque, INT32 begin, INT32 end)
-{
-	M92TransferContext *context = (M92TransferContext*)opaque;
-
-	for (INT32 y = begin; y < end; y++) {
-		UINT16 *source = context->source + y * context->width;
-		UINT8 *destination = context->destination + y * context->pitch;
-
-			switch (context->bytesPerPixel) {
-			case 2:
-			{
-				UINT16 *output = (UINT16*)destination;
-				INT32 x = 0;
-				for (; x <= context->width - 4; x += 4) {
-					output[x + 0] = (UINT16)context->palette[source[x + 0]];
-					output[x + 1] = (UINT16)context->palette[source[x + 1]];
-					output[x + 2] = (UINT16)context->palette[source[x + 2]];
-					output[x + 3] = (UINT16)context->palette[source[x + 3]];
-				}
-				for (; x < context->width; x++) {
-					((UINT16*)destination)[x] = (UINT16)context->palette[source[x]];
-				}
-				break;
-			}
-
-			case 3:
-			{
-				INT32 x = 0;
-				for (; x <= context->width - 4; x += 4) {
-					for (INT32 i = 0; i < 4; i++) {
-						const UINT32 color = context->palette[source[x + i]];
-						UINT8 *output = destination + (x + i) * 3;
-						output[0] = color & 0xff;
-						output[1] = (color >> 8) & 0xff;
-						output[2] = color >> 16;
-					}
-				}
-				for (; x < context->width; x++) {
-					const UINT32 color = context->palette[source[x]];
-					destination[x * 3 + 0] = color & 0xff;
-					destination[x * 3 + 1] = (color >> 8) & 0xff;
-					destination[x * 3 + 2] = color >> 16;
-				}
-				break;
-			}
-
-			case 4:
-			{
-				UINT32 *output = (UINT32*)destination;
-				INT32 x = 0;
-				for (; x <= context->width - 4; x += 4) {
-					output[x + 0] = context->palette[source[x + 0]];
-					output[x + 1] = context->palette[source[x + 1]];
-					output[x + 2] = context->palette[source[x + 2]];
-					output[x + 3] = context->palette[source[x + 3]];
-				}
-				for (; x < context->width; x++) {
-					((UINT32*)destination)[x] = context->palette[source[x]];
-				}
-				break;
-			}
-		}
-	}
-}
-
-static void M92TransferCopy()
-{
-	pBurnDrvPalette = DrvPalette;
-
-	M92TransferContext context = {
-		pTransDraw,
-		pBurnDraw,
-		DrvPalette,
-		nScreenWidth,
-		nBurnPitch,
-		nBurnBpp
-	};
-	M92Threads.ParallelFor(nScreenHeight, 64, M92TransferRows, &context);
+	if (nBurnLayer & 2) draw_layer_byline(start, finish, 1, 1);
+	if (nBurnLayer & 2) draw_layer_byline(start, finish, 1, 0);
+	if (nBurnLayer & 4) draw_layer_byline(start, finish, 0, 1);
+	if (nBurnLayer & 8) draw_layer_byline(start, finish, 0, 0);
 }
 
 static INT32 DrvDraw()
@@ -2435,7 +2090,7 @@ static INT32 DrvDraw()
 
 	if (m92_ok_to_blank && m92_video_reg & 0x80) BurnTransferClear(0x800); // most-likely probably screen disable (fixes bad fades in nbbatman, rtypeleo)
 
-	M92TransferCopy();
+	BurnTransferCopy(DrvPalette);
 
 	return 0;
 }
@@ -2452,7 +2107,7 @@ static INT32 DrvReDraw()
 
 	if (nSpriteEnable & 1) draw_sprites();
 
-	M92TransferCopy();
+	BurnTransferCopy(DrvPalette);
 
 	return 0;
 }
@@ -2533,25 +2188,22 @@ static INT32 DrvFrame()
 
 	compile_inputs();
 
-	const INT32 multiplier = 8;
-	nInterleave = 256 * multiplier;
+	INT32 multiplier=8;
+	nInterleave = 256*multiplier;
 
 	// overclocking...
 	nCyclesTotal[0] = (INT32)((INT64)(9000000 / 60) * nBurnCPUSpeedAdjust / 0x0100);
 	nCyclesTotal[1] = (INT32)((INT64)(7159090 / 60) * nBurnCPUSpeedAdjust / 0x0100);
 	nCyclesDone[0] = nCyclesDone[1] = 0;
-	const INT32 mainSegment = nCyclesTotal[0] / nInterleave;
-	INT32 subscanline = 0;
-	INT32 scanline = 0;
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
 		VezOpen(0);
-		nCyclesDone[0] += VezRun(mainSegment);
-		if (++subscanline == multiplier) {
-			scanline_interrupts(scanline++); // update at hblank?
-			subscanline = 0;
-		}
+		INT32 segment = nCyclesTotal[0] / nInterleave;
+
+		nCyclesDone[0] += VezRun(segment);
+		if ((i%multiplier)==(multiplier-1))
+			scanline_interrupts(i/multiplier); // update at hblank?
 		VezClose();
 
 		VezOpen(1);
@@ -2717,9 +2369,6 @@ static INT32 hookRomLoad()
 
 static INT32 hookInit()
 {
-	m92_speedhack_address = 0xe0012;
-	m92_speedhack_pc = 0x055ba;
-
 	return DrvInit(hookRomLoad, hook_decryption_table, 1, 0x100000, 0x400000);
 }
 
@@ -3144,8 +2793,6 @@ static INT32 rtypeleoInit()
 	m92_ok_to_blank = 1;
 
 	no_palbank = 1;
-	m92_speedhack_address = 0xe0032;
-	m92_speedhack_pc = 0x30791;
 
 	return DrvInit(rtypeleoRomLoad, rtypeleo_decryption_table, 1, 0x200000, 0x400000);
 }
@@ -3434,7 +3081,7 @@ struct BurnDriver BurnDrvMysticrib = {
 };
 
 
-// Gunforce - Battle Fire Engulfed Terror Island (World)
+// Gunforce: Battle Fire Engulfed Terror Island (World)
 
 static struct BurnRomInfo gunforceRomDesc[] = {
 	{ "gf_b-h0-c.ic28",		0x020000, 0xc09bb634, 1 | BRF_PRG | BRF_ESS }, //  0 V33 Code
@@ -3479,7 +3126,7 @@ static INT32 gunforceInit()
 
 struct BurnDriver BurnDrvGunforce = {
 	"gunforce", NULL, NULL, NULL, "1991",
-	"Gunforce - Battle Fire Engulfed Terror Island (World)\0", NULL, "Irem", "Irem M92",
+	"Gunforce: Battle Fire Engulfed Terror Island (World)\0", NULL, "Irem", "Irem M92",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_HISCORE_SUPPORTED, 2, HARDWARE_IREM_M92, GBF_RUNGUN, 0,
 	NULL, gunforceRomInfo, gunforceRomName, NULL, NULL, NULL, NULL, p2CommonInputInfo, GunforceDIPInfo,
@@ -3488,7 +3135,7 @@ struct BurnDriver BurnDrvGunforce = {
 };
 
 
-// Gunforce - Battle Fire Engulfed Terror Island (Japan)
+// Gunforce: Battle Fire Engulfed Terror Island (Japan)
 
 static struct BurnRomInfo gunforcejRomDesc[] = {
 	{ "gf_b-h0-e.ic28",		0x020000, 0x43c36e0f, 1 | BRF_PRG | BRF_ESS }, //  0 V33 Code
@@ -3523,7 +3170,7 @@ STD_ROM_FN(gunforcej)
 
 struct BurnDriver BurnDrvGunforcej = {
 	"gunforcej", "gunforce", NULL, NULL, "1991",
-	"Gunforce - Battle Fire Engulfed Terror Island (Japan)\0", NULL, "Irem", "Irem M92",
+	"Gunforce: Battle Fire Engulfed Terror Island (Japan)\0", NULL, "Irem", "Irem M92",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_IREM_M92, GBF_RUNGUN, 0,
 	NULL, gunforcejRomInfo, gunforcejRomName, NULL, NULL, NULL, NULL, p2CommonInputInfo, GunforceDIPInfo,
@@ -3532,7 +3179,7 @@ struct BurnDriver BurnDrvGunforcej = {
 };
 
 
-// Gunforce - Battle Fire Engulfed Terror Island (US)
+// Gunforce: Battle Fire Engulfed Terror Island (US)
 
 static struct BurnRomInfo gunforceuRomDesc[] = {
 	{ "gf_b-h0-d.ic28",		0x020000, 0xa6db7b5c, 1 | BRF_PRG | BRF_ESS }, //  0 V33 Code
@@ -3567,7 +3214,7 @@ STD_ROM_FN(gunforceu)
 
 struct BurnDriver BurnDrvGunforceu = {
 	"gunforceu", "gunforce", NULL, NULL, "1991",
-	"Gunforce - Battle Fire Engulfed Terror Island (US)\0", NULL, "Irem America", "Irem M92",
+	"Gunforce: Battle Fire Engulfed Terror Island (US)\0", NULL, "Irem America", "Irem M92",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_IREM_M92, GBF_RUNGUN, 0,
 	NULL, gunforceuRomInfo, gunforceuRomName, NULL, NULL, NULL, NULL, p2CommonInputInfo, GunforceDIPInfo,
@@ -3718,7 +3365,7 @@ struct BurnDriver BurnDrvUccopsj = {
 };
 
 
-// Undercover Cops - Alpha Renewal Version (World)
+// Undercover Cops Alpha: Renewal Version (World)
 
 static struct BurnRomInfo uccopsarRomDesc[] = {
 	{ "uca_-h0-.ic28",		0x040000, 0x9e17cada, 1 | BRF_PRG | BRF_ESS }, //  0 V33 Code
@@ -3753,7 +3400,7 @@ STD_ROM_FN(uccopsar)
 
 struct BurnDriver BurnDrvUccopsar = {
 	"uccopsar", "uccops", NULL, NULL, "1992",
-	"Undercover Cops - Alpha Renewal Version (World)\0", NULL, "Irem", "Irem M92",
+	"Undercover Cops Alpha: Renewal Version (World)\0", NULL, "Irem", "Irem M92",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 3, HARDWARE_IREM_M92, GBF_SCRFIGHT, 0,
 	NULL, uccopsarRomInfo, uccopsarRomName, NULL, NULL, NULL, NULL, p3CommonInputInfo, UccopsDIPInfo,
@@ -3762,7 +3409,7 @@ struct BurnDriver BurnDrvUccopsar = {
 };
 
 
-// Undercover Cops - Alpha Renewal Version (US)
+// Undercover Cops Alpha: Renewal Version (US)
 
 static struct BurnRomInfo uccopsaruRomDesc[] = {
 	{ "uc_aru_h0.ic28",		0x040000, 0xe9522dc7, 1 | BRF_PRG | BRF_ESS }, //  0 V33 Code
@@ -3797,7 +3444,7 @@ STD_ROM_FN(uccopsaru)
 
 struct BurnDriver BurnDrvUccopsaru = {
 	"uccopsaru", "uccops", NULL, NULL, "1992",
-	"Undercover Cops - Alpha Renewal Version (US)\0", NULL, "Irem America", "Irem M92",
+	"Undercover Cops Alpha: Renewal Version (US)\0", NULL, "Irem America", "Irem M92",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 3, HARDWARE_IREM_M92, GBF_SCRFIGHT, 0,
 	NULL, uccopsaruRomInfo, uccopsaruRomName, NULL, NULL, NULL, NULL, p3CommonInputInfo, UccopsDIPInfo,
@@ -3845,19 +3492,24 @@ static INT32 gunforc2RomLoad()
 	return RomLoad(0x100000, 0x080000, 0x100000, leaguemna, 0);
 }
 
-static INT32 gunforc2Init()
+static INT32 gunforc2CommonInit(const UINT8 *sound_decrypt_table)
 {
 	INT32 nRet;
 
 	m92_banks = 1;
 
-	nRet = DrvInit(gunforc2RomLoad, lethalth_decryption_table, 1, 0x200000, 0x400000);
+	nRet = DrvInit(gunforc2RomLoad, sound_decrypt_table, 1, 0x200000, 0x400000);
 
 	if (nRet == 0) {
 		memcpy(DrvV33ROM + 0x80000, DrvV33ROM + 0x100000, 0x20000);
 	}
 
 	return nRet;
+}
+
+static INT32 gunforc2Init()
+{
+	return gunforc2CommonInit(lethalth_decryption_table);
 }
 
 struct BurnDriver BurnDrvGunforc2 = {
@@ -3871,7 +3523,7 @@ struct BurnDriver BurnDrvGunforc2 = {
 };
 
 
-// Geo Storm (Japan, 014 custom sound CPU)
+// Geo Storm (Japan, 014 sound CPU)
 
 static struct BurnRomInfo geostormRomDesc[] = {
 	{ "a2_-h0-.ic37",		0x040000, 0x9be58d09, 1 | BRF_PRG | BRF_ESS }, //  0 V33 Code
@@ -3907,11 +3559,61 @@ STD_ROM_FN(geostorm)
 
 struct BurnDriver BurnDrvGeostorm = {
 	"geostorm", "gunforc2", NULL, NULL, "1994",
-	"Geo Storm (Japan, 014 custom sound CPU)\0", NULL, "Irem", "Irem M92",
+	"Geo Storm (Japan, 014 sound CPU)\0", NULL, "Irem", "Irem M92",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_IREM_M92, GBF_RUNGUN, 0,
 	NULL, geostormRomInfo, geostormRomName, NULL, NULL, NULL, NULL, p2CommonInputInfo, Gunforc2DIPInfo,
 	gunforc2Init, DrvExit, DrvFrame, DrvReDraw, DrvScan, &bRecalcPalette, 0x800,
+	320, 240, 4, 3
+};
+
+
+// Geo Storm (Japan, 026 sound CPU)
+
+static struct BurnRomInfo geostormaRomDesc[] = {
+	{ "ic37",				0x040000, 0x9be58d09, 1 | BRF_PRG | BRF_ESS }, //  0 V33 Code
+	{ "ic49",				0x040000, 0x59abb75d, 1 | BRF_PRG | BRF_ESS }, //  1
+	{ "ic36",				0x040000, 0x34280b88, 1 | BRF_PRG | BRF_ESS }, //  2
+	{ "ic48",				0x040000, 0xc8c13f51, 1 | BRF_PRG | BRF_ESS }, //  3
+
+	{ "ic24",			0x010000, 0x62a13a96, 2 | BRF_PRG | BRF_ESS }, //  4 V30 Code
+	{ "ic31",			0x010000, 0x16b8b6b5, 2 | BRF_PRG | BRF_ESS }, //  5
+
+	{ "a2_-c0-.ic1",		0x080000, 0x68b8f574, 3 | BRF_GRA },           //  6 Background Tiles
+	{ "a2_-c1-.ic2",		0x080000, 0x0b9efe67, 3 | BRF_GRA },           //  7
+	{ "a2_-c2-.ic16",		0x080000, 0x7a9e9978, 3 | BRF_GRA },           //  8
+	{ "a2_-c3-.ic17",		0x080000, 0x1395ee6d, 3 | BRF_GRA },           //  9
+
+	{ "a2_-000-.ic44",		0x100000, 0x38e03147, 4 | BRF_GRA },           // 10 Sprites
+	{ "a2_-010-.ic45",		0x100000, 0x1d5b05f8, 4 | BRF_GRA },           // 11
+	{ "a2_-020-.ic46",		0x100000, 0xf2f461cc, 4 | BRF_GRA },           // 12
+	{ "a2_-030-.ic47",		0x100000, 0x97609d9d, 4 | BRF_GRA },           // 13
+
+	{ "a2_-da-.ic10",		0x100000, 0x3c8cdb6a, 5 | BRF_SND },           // 14 Irem GA20 Samples
+
+	{ "m92_a-3m-.ic11",		0x000117, 0xfc718efe, 0 | BRF_OPT },           // 15 PLDs
+	{ "m92_a-7j-.ic41",		0x000117, 0x5730b25a, 0 | BRF_OPT },           // 16
+	{ "m92_a-9j-.ic51",		0x000117, 0x92d477cf, 0 | BRF_OPT },           // 17
+	{ "m92_b-3f-.ic14",		0x000117, 0x52ecf083, 0 | BRF_OPT },           // 18
+	{ "m92_b-4f-.ic21",		0x000117, 0x5e87fd01, 0 | BRF_OPT },           // 19
+	{ "m92_b-7j-a.ic41",	0x000117, 0x09f57872, 0 | BRF_OPT },           // 20
+};
+
+STD_ROM_PICK(geostorma)
+STD_ROM_FN(geostorma)
+
+static INT32 geostormaInit()
+{
+	return gunforc2CommonInit(dsoccr94_decryption_table);
+}
+
+struct BurnDriver BurnDrvGeostorma = {
+	"geostorma", "gunforc2", NULL, NULL, "1994",
+	"Geo Storm (Japan, 026 sound CPU)\0", NULL, "Irem", "Irem M92",
+	NULL, NULL, NULL, NULL,
+	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_IREM_M92, GBF_RUNGUN, 0,
+	NULL, geostormaRomInfo, geostormaRomName, NULL, NULL, NULL, NULL, p2CommonInputInfo, Gunforc2DIPInfo,
+	geostormaInit, DrvExit, DrvFrame, DrvReDraw, DrvScan, &bRecalcPalette, 0x800,
 	320, 240, 4, 3
 };
 
@@ -3957,8 +3659,6 @@ static INT32 nbbatmanInit()
 	m92_banks = 1;
 	m92_kludge = 4; // tilemap offset(for the "roz"-like map at beginning of stage) + cycle hacks
 	m92_ok_to_blank = 1;
-	m92_speedhack_address = 0xe0000;
-	m92_speedhack_pc = 0x005a9;
 
 	if (DrvInput[8] & 1) // dip option, use old soundCPU emulation "style", for weirdos! :)
 		decrtab = leagueman_OLD_decryption_table;
@@ -4388,7 +4088,7 @@ struct BurnDriver BurnDrvPsoldier = {
 };
 
 
-// Major Title 2 (World, set 1)
+// Major Title 2 (World, set 1, 017 sound CPU)
 
 static struct BurnRomInfo majtitl2RomDesc[] = {
 	{ "mt2_h0-b.ic34",		0x040000, 0xb163b12e, 1 | BRF_PRG | BRF_ESS }, //  0 V33 Code
@@ -4411,7 +4111,7 @@ static struct BurnRomInfo majtitl2RomDesc[] = {
 
 	{ "k0d.ic8",			0x080000, 0x713b9e9f, 5 | BRF_SND },           // 14 Irem GA20 Samples
 
-	{ "mt2eep.ic30",		0x000800, 0x208af971, 6 | BRF_PRG | BRF_ESS }, // 15 EEPROM data
+	{ "mt2eep.ic30",		0x000800, 0x208af971, 6 | BRF_PRG | BRF_ESS }, // 15 EEPROM data (bad dump)
 
 	{ "m92_a-3m-.ic11",		0x000117, 0xfc718efe, 0 | BRF_OPT },           // 16 PLDs
 	{ "m92_a-7j-.ic41",		0x000117, 0x5730b25a, 0 | BRF_OPT },           // 17
@@ -4437,7 +4137,7 @@ static INT32 majtitl2Init()
 
 struct BurnDriver BurnDrvMajtitl2 = {
 	"majtitl2", NULL, NULL, NULL, "1992",
-	"Major Title 2 (World, set 1)\0", NULL, "Irem", "Irem M92",
+	"Major Title 2 (World, set 1, 017 sound CPU)\0", NULL, "Irem", "Irem M92",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_HISCORE_SUPPORTED, 2, HARDWARE_IREM_M92, GBF_SPORTSMISC, 0,
 	NULL, majtitl2RomInfo, majtitl2RomName, NULL, NULL, NULL, NULL, p4CommonInputInfo, Majtitl2DIPInfo,
@@ -4446,7 +4146,7 @@ struct BurnDriver BurnDrvMajtitl2 = {
 };
 
 
-// Major Title 2 (World, set 2)
+// Major Title 2 (World, set 3)
 
 static struct BurnRomInfo majtitl2bRomDesc[] = {
 	{ "mt2_h0-e.ic34",		0x040000, 0xf6c3a28c, 1 | BRF_PRG | BRF_ESS }, //  0 V33 Code
@@ -4469,7 +4169,7 @@ static struct BurnRomInfo majtitl2bRomDesc[] = {
 
 	{ "k0d.ic8",			0x080000, 0x713b9e9f, 5 | BRF_SND },           // 14 Irem GA20 Samples
 
-	{ "mt2eep.ic30",		0x000800, 0x208af971, 6 | BRF_PRG | BRF_ESS }, // 15 EEPROM data
+	{ "mt2eep.ic30",		0x000800, 0x208af971, 6 | BRF_PRG | BRF_ESS }, // 15 EEPROM data (bad dump)
 
 	{ "m92_a-3m-.ic11",		0x000117, 0xfc718efe, 0 | BRF_OPT },           // 16 PLDs
 	{ "m92_a-7j-.ic41",		0x000117, 0x5730b25a, 0 | BRF_OPT },           // 17
@@ -4483,7 +4183,7 @@ STD_ROM_FN(majtitl2b)
 
 struct BurnDriver BurnDrvMajtitl2b = {
 	"majtitl2b", "majtitl2", NULL, NULL, "1992",
-	"Major Title 2 (World, set 2)\0", NULL, "Irem", "Irem M92",
+	"Major Title 2 (World, set 3)\0", NULL, "Irem", "Irem M92",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_IREM_M92, GBF_SPORTSMISC, 0,
 	NULL, majtitl2bRomInfo, majtitl2bRomName, NULL, NULL, NULL, NULL, p4CommonInputInfo, Majtitl2DIPInfo,
@@ -4492,7 +4192,7 @@ struct BurnDriver BurnDrvMajtitl2b = {
 };
 
 
-// Major Title 2 (World, set 1, alt sound CPU)
+// Major Title 2 (World, set 2, 016 sound CPU)
 // this set matches the 'majtitl2' except for the soundcpu roms, which are for a different CPU
 
 static struct BurnRomInfo majtitl2aRomDesc[] = {
@@ -4516,7 +4216,7 @@ static struct BurnRomInfo majtitl2aRomDesc[] = {
 
 	{ "k0d.ic8",			0x080000, 0x713b9e9f, 5 | BRF_SND },           // 14 Irem GA20 Samples
 
-	{ "mt2eep.ic30",		0x000800, 0x208af971, 6 | BRF_PRG | BRF_ESS }, // 15 EEPROM data
+	{ "mt2eep.ic30",		0x000800, 0x208af971, 6 | BRF_PRG | BRF_ESS }, // 15 EEPROM data (bad dump)
 
 	{ "m92_a-3m-.ic11",		0x000117, 0xfc718efe, 0 | BRF_OPT },           // 16 PLDs
 	{ "m92_a-7j-.ic41",		0x000117, 0x5730b25a, 0 | BRF_OPT },           // 17
@@ -4536,7 +4236,7 @@ static INT32 majtitl2aInit()
 
 struct BurnDriver BurnDrvMajtitl2a = {
 	"majtitl2a", "majtitl2", NULL, NULL, "1992",
-	"Major Title 2 (World, set 1, alt sound CPU)\0", NULL, "Irem", "Irem M92",
+	"Major Title 2 (World, set 2, 016 sound CPU)\0", NULL, "Irem", "Irem M92",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_IREM_M92, GBF_SPORTSMISC, 0,
 	NULL, majtitl2aRomInfo, majtitl2aRomName, NULL, NULL, NULL, NULL, p4CommonInputInfo, Majtitl2DIPInfo,
@@ -4568,7 +4268,7 @@ static struct BurnRomInfo majtitl2jRomDesc[] = {
 
 	{ "k0d.ic8",			0x080000, 0x713b9e9f, 5 | BRF_SND },           // 14 Irem GA20 Samples
 
-	{ "mt2eep.ic30",		0x000800, 0x208af971, 6 | BRF_PRG | BRF_ESS }, // 15 EEPROM data
+	{ "mt2eep.ic30",		0x000800, 0x208af971, 6 | BRF_PRG | BRF_ESS }, // 15 EEPROM data (bad dump)
 
 	{ "m92_a-3m-.ic11",		0x000117, 0xfc718efe, 0 | BRF_OPT },           // 16 PLDs
 	{ "m92_a-7j-.ic41",		0x000117, 0x5730b25a, 0 | BRF_OPT },           // 17
@@ -4614,7 +4314,7 @@ static struct BurnRomInfo skingameRomDesc[] = {
 
 	{ "k0d.ic8",			0x080000, 0x713b9e9f, 5 | BRF_SND },           // 14 Irem GA20 Samples
 
-	{ "mt2eep",				0x000800, 0x208af971, 6 | BRF_PRG | BRF_ESS }, // 15 EEPROM data
+	{ "mt2eep",				0x000800, 0x208af971, 6 | BRF_PRG | BRF_ESS }, // 15 EEPROM data (bad dump)
 
 	{ "m92_a-3m-.ic11",		0x000117, 0xfc718efe, 0 | BRF_OPT },           // 16 PLDs
 	{ "m92_a-7j-.ic41",		0x000117, 0x5730b25a, 0 | BRF_OPT },           // 17
@@ -4660,7 +4360,7 @@ static struct BurnRomInfo skingame2RomDesc[] = {
 
 	{ "k0d.ic8",			0x080000, 0x713b9e9f, 5 | BRF_SND },           // 14 Irem GA20 Samples
 
-	{ "mt2eep.ic30",		0x000800, 0x208af971, 6 | BRF_PRG | BRF_ESS }, // 15 EEPROM data
+	{ "mt2eep.ic30",		0x000800, 0x208af971, 6 | BRF_PRG | BRF_ESS }, // 15 EEPROM data (bad dump)
 
 	{ "m92_a-3m-.ic11",		0x000117, 0xfc718efe, 0 | BRF_OPT },           // 16 PLDs
 	{ "m92_a-7j-.ic41",		0x000117, 0x5730b25a, 0 | BRF_OPT },           // 17
@@ -4708,7 +4408,7 @@ struct BurnDriver BurnDrvSkingame2 = {
 	{ "m92_b-7h-d.ic47",	0x000117, 0x59d86225, 0 | BRF_OPT },
 
 // Ninja Baseball Batman (One Key Edition, Hack)
-// Modified by Doraemon
+// Modified by 哆啦A梦
 // 20200906
 
 static struct BurnRomInfo nbbatmanoRomDesc[] = {
@@ -5402,138 +5102,3 @@ struct BurnDriver BurnDrvHookdj = {
 #undef HOOK_MISC
 #undef HOOK_COMPONENTS
 #undef HOOKJ_COMPONENTS
-
-//========================
-// Add Korean Translation
-//========================
-
-// Hook (Korean Translation)
-
-static struct BurnRomInfo hookkRomDesc[] = {
-	{ "hook_-h0-k.ic25",	0x040000, 0xfd07a242, 1 | BRF_PRG | BRF_ESS }, //  0 V33 Code
-	{ "hook_-l0-k.ic38",	0x040000, 0x95200fad, 1 | BRF_PRG | BRF_ESS }, //  1
-	{ "hook_-h1-.ic24",		0x020000, 0x264ba1f0, 1 | BRF_PRG | BRF_ESS }, //  2
-	{ "hook_-l1-.ic37",		0x020000, 0xf9913731, 1 | BRF_PRG | BRF_ESS }, //  3
-
-	{ "hook_-sh0-.ic27",	0x010000, 0x86a4e56e, 2 | BRF_PRG | BRF_ESS }, //  4 V30 Code
-	{ "hook_-sl0-.ic28",	0x010000, 0x10fd9676, 2 | BRF_PRG | BRF_ESS }, //  5
-
-	{ "hook_-c0-k.ic4",		0x040000, 0xeda80f88, 3 | BRF_GRA },           //  6 Background Tiles
-	{ "hook_-c1-k.ic3",		0x040000, 0xcd4896f8, 3 | BRF_GRA },           //  7
-	{ "hook_-c2-k.ic2",		0x040000, 0xe1dc2199, 3 | BRF_GRA },           //  8
-	{ "hook_-c3-k.ic1",		0x040000, 0x1ced76e5, 3 | BRF_GRA },           //  9
-
-	{ "hook_-000-.ic33",	0x100000, 0xccceac30, 4 | BRF_GRA },           // 10 Sprites
-	{ "hook_-010-.ic34",	0x100000, 0x8ac8da67, 4 | BRF_GRA },           // 11
-	{ "hook_-020-.ic35",	0x100000, 0x8847af9a, 4 | BRF_GRA },           // 12
-	{ "hook_-030-.ic36",	0x100000, 0x239e877e, 4 | BRF_GRA },           // 13
-
-	{ "hook_-da-.ic11",		0x080000, 0x88cd0212, 5 | BRF_SND },           // 14 Irem GA20 Samples
-
-	{ "m92_a-3m-.ic11",		0x000117, 0xfc718efe, 0 | BRF_OPT },           // 15 PLDs
-	{ "m92_a-7j-.ic41",		0x000117, 0x5730b25a, 0 | BRF_OPT },           // 16
-	{ "m92_a-9j-.ic51",		0x000117, 0x92d477cf, 0 | BRF_OPT },           // 17
-	{ "m92_d-3j-c.ic26",	0x000117, 0x9ec35216, 0 | BRF_OPT },           // 18
-	{ "m92_d-3p-.ic29",		0x000117, 0x3f336904, 0 | BRF_OPT },           // 19
-};
-
-STD_ROM_PICK(hookk)
-STD_ROM_FN(hookk)
-
-struct BurnDriver BurnDrvHookk = {
-	"hookk", "hook", NULL, NULL, "1992",
-	"Hook (Korean Translation)\0", NULL, "Irem", "Irem M92",
-	L"Hook (Korean Translation)\0\uD6C4\uD06C (\uD55C\uAD6D\uC5B4 \uBC88\uC5ED)\0", NULL, NULL, NULL,
-	BDF_GAME_WORKING | BDF_CLONE | BDF_HACK | BDF_HISCORE_SUPPORTED, 4, HARDWARE_IREM_M92, GBF_SCRFIGHT, 0,
-	NULL, hookkRomInfo, hookkRomName, NULL, NULL, NULL, NULL, p4CommonInputInfo, HookDIPInfo,
-	hookInit, DrvExit, DrvFrame, DrvReDraw, DrvScan, &bRecalcPalette, 0x800,
-	320, 240, 4, 3
-};
-
-
-// Undercover Cops (Korean Translation)
-
-static struct BurnRomInfo uccopskRomDesc[] = {
-	{ "uc_h0_a.ic28",		0x040000, 0x9e17cada, 1 | BRF_PRG | BRF_ESS }, //  0 V33 Code
-	{ "uc_l0_a.ic39",		0x040000, 0x4a4e3208, 1 | BRF_PRG | BRF_ESS }, //  1
-	{ "uc_h1_k.ic27",		0x020000, 0x891c0678, 1 | BRF_PRG | BRF_ESS }, //  2
-	{ "uc_l1_k.ic38",		0x020000, 0x77beea06, 1 | BRF_PRG | BRF_ESS }, //  3
-
-	{ "uc_sh0.ic30",		0x010000, 0xf0ca1b03, 2 | BRF_PRG | BRF_ESS }, //  4 V30 Code
-	{ "uc_sl0.ic31",		0x010000, 0xd1661723, 2 | BRF_PRG | BRF_ESS }, //  5
-
-	{ "uc_c0k.ic26",		0x080000, 0xdc672f1b, 3 | BRF_GRA },           //  6 Background Tiles
-	{ "uc_c1k.ic25",		0x080000, 0xbb73ca75, 3 | BRF_GRA },           //  7
-	{ "uc_c2.ic24",			0x080000, 0x96397ac6, 3 | BRF_GRA },           //  8
-	{ "uc_c3.ic23",			0x080000, 0x5d07d10d, 3 | BRF_GRA },           //  9
-
-	{ "uc_030.ic37",		0x100000, 0x97f7775e, 4 | BRF_GRA },           // 10 Sprites
-	{ "uc_020.ic36",		0x100000, 0x5e0b1d65, 4 | BRF_GRA },           // 11
-	{ "uc_010.ic35",		0x100000, 0xbdc224b3, 4 | BRF_GRA },           // 12
-	{ "uc_000.ic34",		0x100000, 0x7526daec, 4 | BRF_GRA },           // 13
-
-	{ "uc_da.bin",			0x080000, 0x0b2855e9, 5 | BRF_SND },           // 14 Irem GA20 Samples
-
-	{ "m92_a-3m-.ic11",		0x000117, 0xfc718efe, 0 | BRF_OPT },           // 15 PLDs
-	{ "m92_a-7j-.ic41",		0x000117, 0x5730b25a, 0 | BRF_OPT },           // 16
-	{ "m92_a-9j-.ic51",		0x000117, 0x92d477cf, 0 | BRF_OPT },           // 17
-	{ "m92_e-3p-.ic21",		0x000117, 0x67a4cc04, 0 | BRF_OPT },           // 18
-	{ "m92_e-4k-.ic29",		0x000117, 0x506a0e20, 0 | BRF_OPT },           // 19
-};
-
-STD_ROM_PICK(uccopsk)
-STD_ROM_FN(uccopsk)
-
-struct BurnDriver BurnDrvUccopsk = {
-	"uccopsk", "uccops", NULL, NULL, "2021",
-	"Undercover Cops (Korean Translation)\0", NULL, "Irem", "Irem M92",
-	L"Undercover Cops (Korean Translation)\0\uC5B8\uB354\uCEE4\uBC84 \uCE85\uC2A4 (\uD55C\uAD6D\uC5B4 \uBC88\uC5ED)\0", NULL, NULL, NULL,
-	BDF_GAME_WORKING | BDF_CLONE | BDF_HACK | BDF_HISCORE_SUPPORTED, 3, HARDWARE_IREM_M92, GBF_SCRFIGHT, 0,
-	NULL, uccopskRomInfo, uccopskRomName, NULL, NULL, NULL, NULL, p3CommonInputInfo, UccopsDIPInfo,
-	uccopsInit, DrvExit, DrvFrame, DrvReDraw, DrvScan, &bRecalcPalette, 0x800,
-	320, 240, 4, 3
-};
-
-
-// Yakyuu Kakutou League-Man (Korean Translation)
-
-static struct BurnRomInfo leaguemkRomDesc[] = {
-	{ "a1_-h0-k.ic34",		0x040000, 0x0707e8e0, 1 | BRF_PRG | BRF_ESS }, //  0 V33 Code
-	{ "a1_-l0-k.ic31",		0x040000, 0x898652c7, 1 | BRF_PRG | BRF_ESS }, //  1
-	{ "a1_-h1-k.ic33",		0x040000, 0x51c3c8ca, 1 | BRF_PRG | BRF_ESS }, //  2
-	{ "a1_-l1-k.ic32",		0x040000, 0x6b7ab60b, 1 | BRF_PRG | BRF_ESS }, //  3
-
-	{ "a1_-sh0-a.ic14",		0x010000, 0xc4aef83a, 2 | BRF_PRG | BRF_ESS }, //  4 V30 Code
-	{ "a1_-sl0-a.ic17",		0x010000, 0xe9ecbed2, 2 | BRF_PRG | BRF_ESS }, //  5
-
-	{ "lh534k0ck.ic9",		0x080000, 0x347bef8a, 3 | BRF_GRA },           //  6 Background Tiles
-	{ "lh534k0ek.ic10",		0x080000, 0xb2413b78, 3 | BRF_GRA },           //  7
-	{ "lh534k0fk.ic11",		0x080000, 0xbd7f3055, 3 | BRF_GRA },           //  8
-	{ "lh534k0gk.ic12",		0x080000, 0xcb394021, 3 | BRF_GRA },           //  9
-
-	{ "lh538393k.ic42",		0x100000, 0xb005fc63, 4 | BRF_GRA },           // 10 Sprites
-	{ "lh538394k.ic43",		0x100000, 0x73154a63, 4 | BRF_GRA },           // 11
-	{ "lh538395k.ic44",		0x100000, 0x774c697b, 4 | BRF_GRA },           // 12
-	{ "lh538396k.ic45",		0x100000, 0xbbc34e51, 4 | BRF_GRA },           // 13
-
-	{ "lh534k0k.ic8",		0x080000, 0x735e6380, 5 | BRF_SND },           // 14 Irem GA20 Samples
-
-	{ "m92_a-3m-.ic11",		0x000117, 0xfc718efe, 0 | BRF_OPT },           // 15 PLDs
-	{ "m92_a-7j-.ic41",		0x000117, 0x5730b25a, 0 | BRF_OPT },           // 16
-	{ "m92_a-9j-.ic51",		0x000117, 0x92d477cf, 0 | BRF_OPT },           // 17
-	{ "mt2_b-2l-.ic7",		0x000117, 0x3bab14ee, 0 | BRF_OPT },           // 18
-	{ "m92_b-7h-d.ic47",	0x000117, 0x59d86225, 0 | BRF_OPT },           // 19
-};
-
-STD_ROM_PICK(leaguemk)
-STD_ROM_FN(leaguemk)
-
-struct BurnDriver BurnDrvLeaguemk = {
-	"leaguemk", "nbbatman", NULL, NULL, "2021",
-	"Yakyuu Kakutou League-Man (Korean Translation)\0", NULL, "Irem", "Irem M92",
-	L"Yakyuu Kakutou League-Man (Korean Translation)\0\uC57C\uAD6C\uACA9\uD22C \uB9AC\uADF8\uB9E8 (\uD55C\uAD6D\uC5B4 \uBC88\uC5ED)\0", NULL, NULL, NULL,
-	BDF_GAME_WORKING | BDF_CLONE | BDF_HACK | BDF_HISCORE_SUPPORTED, 4, HARDWARE_IREM_M92, GBF_SCRFIGHT, 0,
-	NULL, leaguemkRomInfo, leaguemkRomName, NULL, NULL, NULL, NULL, nbbatmanInputInfo, NbbatmanDIPInfo,
-	nbbatmanInit, DrvExit, DrvFrame, DrvReDraw, DrvScan, &bRecalcPalette, 0x800,
-	320, 240, 4, 3
-};

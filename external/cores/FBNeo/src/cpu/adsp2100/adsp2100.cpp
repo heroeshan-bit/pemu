@@ -278,24 +278,37 @@ INLINE adsp2100_state *get_safe_token(const device_config *device)
 INLINE UINT16 RWORD_DATA(adsp2100_state *adsp, UINT32 addr)
 {
     //return memory_read_word_16le(adsp->data, addr << 1);
+    addr &= 0x3fff;
+    UINT8 *p = adsp21xx_data_map[addr >> 8];
+    if ((uintptr_t)p >= ADSP2100_MAXHANDLER) return BURN_ENDIAN_SWAP_INT16(((UINT16*)p)[addr & 0xff]);
     return adsp21xx_data_read_word_16le(addr << 1);
 }
 
 INLINE void WWORD_DATA(adsp2100_state *adsp, UINT32 addr, UINT16 data)
 {
     //memory_write_word_16le(adsp->data, addr << 1, data);
+    addr &= 0x3fff;
+    UINT8 *p = adsp21xx_data_map[0x100 + (addr >> 8)];
+    if ((uintptr_t)p >= ADSP2100_MAXHANDLER) { ((UINT16*)p)[addr & 0xff] = BURN_ENDIAN_SWAP_INT16(data); return; }
     adsp21xx_data_write_word_16le(addr << 1, data);
 }
+
+// ADSP-2181 I/O space: its own handlers when set (otherwise the data space, as before)
+UINT16 (*adsp21xx_io_read)(UINT32 addr) = NULL;
+void (*adsp21xx_io_write)(UINT32 addr, UINT16 data) = NULL;
+void (*adsp21xx_dmovlay_cb)(INT32 data) = NULL;
 
 INLINE UINT16 RWORD_IO(adsp2100_state *adsp, UINT32 addr)
 {
     //return memory_read_word_16le(adsp->io, addr << 1);
+    if (adsp21xx_io_read) return adsp21xx_io_read(addr & 0x7ff);
     return adsp21xx_data_read_word_16le(addr << 1);
 }
 
 INLINE void WWORD_IO(adsp2100_state *adsp, UINT32 addr, UINT16 data)
 {
     //memory_write_word_16le(adsp->io, addr << 1, data);
+    if (adsp21xx_io_write) { adsp21xx_io_write(addr & 0x7ff, data); return; }
     adsp21xx_data_write_word_16le(addr << 1, data);
 }
 
@@ -312,7 +325,13 @@ INLINE void WWORD_PGM(adsp2100_state *adsp, UINT32 addr, UINT32 data)
 }
 
 //#define ROPCODE(a) memory_decrypted_read_dword((a)->program, (a)->pc << 2)
-#define ROPCODE(a)  adsp21xx_read_dword_32le((a)->pc << 2)
+INLINE UINT32 ROPCODE(adsp2100_state *adsp)
+{
+	UINT32 pc = adsp->pc & 0x3fff;
+	UINT8 *p = adsp21xx_prg_map[pc >> 8];
+	if ((uintptr_t)p >= ADSP2100_MAXHANDLER) return ((UINT32*)p)[pc & 0xff];
+	return adsp21xx_read_dword_32le(pc << 2);
+}
 
 
 /***************************************************************************
@@ -383,8 +402,9 @@ INLINE int adsp2181_generate_irq(adsp2100_state *adsp, int which, int indx)
 	if (!(adsp->imask & (0x200 >> indx)))
 		return 0;
 
-	/* clear the latch */
-	adsp->irq_latch[which] = 0;
+	/* clear the latch (which < 0: the BDMA interrupt) */
+	if (which < 0) adsp->bdma_latch = 0;
+	else adsp->irq_latch[which] = 0;
 
 	/* push the PC and the status */
 	pc_stack_push(adsp);
@@ -439,6 +459,9 @@ static void check_irqs(adsp2100_state *adsp)
 			return;
 
 		/* check BDMA interrupt */
+		check = adsp->bdma_latch;
+		if (check && adsp2181_generate_irq(adsp, -1, 6))
+			return;
 
 		/* check IRQ1/SPORT1 transmit */
 		check = (adsp->icntl & 2) ? adsp->irq_latch[ADSP2181_IRQ1] : adsp->irq_state[ADSP2181_IRQ1];
@@ -729,6 +752,8 @@ void adsp21xx_reset(adsp2100_state *adsp)
 
 	adsp->ppc = -1;
 	adsp->loop = 0xffff;
+	adsp->pmovlay = adsp->dmovlay = 0;
+	adsp->bdma_latch = 0;
 	adsp->loop_condition = 0;
 
 	/* reset status registers */
@@ -892,6 +917,12 @@ void adsp21xx_scan(adsp2100_state *adsp, INT32 nAction)
 		ba.nLen	  = STRUCT_SIZE_HELPER(adsp2100_state, irq_latch);
 		ba.szName = "Adsp21xx Regs";
 		BurnAcb(&ba);
+
+		if (adsp->chip_type == CHIP_TYPE_ADSP2181) {
+			SCAN_VAR(adsp->pmovlay);
+			SCAN_VAR(adsp->dmovlay);
+			SCAN_VAR(adsp->bdma_latch);
+		}
 	}
 }
 

@@ -12,7 +12,7 @@
 #define PAGE_MASK       0xFF
 #define PAGE_COUNT      (1 << (ADDR_BITS - PAGE_SHIFT))
 #define PAGE_WADD       (PAGE_COUNT)
-#define ADSP_MAXHANDLER 10
+#define ADSP_MAXHANDLER ADSP2100_MAXHANDLER
 #define PFN(x)          ((x >> PAGE_SHIFT) & 0xFF)
 
 struct Adsp2100MemoryMap
@@ -27,6 +27,8 @@ struct Adsp2100MemoryMap
 };
 
 static Adsp2100MemoryMap *pMemMap;
+UINT8 **adsp21xx_prg_map = NULL;
+UINT8 **adsp21xx_data_map = NULL;
 static adsp2100_state *pADSP;
 
 static pAdsp2100RxCallback pRxCallback;
@@ -82,12 +84,20 @@ static void TimerCallback(adsp2100_state *adsp, int enable)
 }
 
 
-int Adsp2100Init()
+static int Adsp21xxInit(int is2181)
 {
     pMemMap = new Adsp2100MemoryMap;
+    adsp21xx_prg_map = pMemMap->PrgMap;
+    adsp21xx_data_map = pMemMap->DataMap;
     ResetMemoryMap();
     pADSP = (adsp2100_state*) BurnMalloc(sizeof(adsp2100_state));
-    adsp2105_init(pADSP, NULL);
+    if (is2181) {
+        adsp2181_init(pADSP, NULL);
+        pADSP->pmovlay = pADSP->dmovlay = 0;
+        pADSP->bdma_latch = 0;
+    } else {
+        adsp2105_init(pADSP, NULL);
+    }
     pADSP->sport_rx_callback = RxCallback;
     pADSP->sport_tx_callback = TxCallback;
     pADSP->timer_fired = TimerCallback;
@@ -102,12 +112,44 @@ int Adsp2100Init()
     return 0;
 }
 
+int Adsp2100Init()
+{
+    return Adsp21xxInit(0);
+}
+
+// the ADSP-2181 (I/O space, overlays and BDMA interrupt as used by the Acclaim RAX board)
+extern UINT16 (*adsp21xx_io_read)(UINT32 addr);
+extern void (*adsp21xx_io_write)(UINT32 addr, UINT16 data);
+extern void (*adsp21xx_dmovlay_cb)(INT32 data);
+
+int Adsp2181Init()
+{
+    return Adsp21xxInit(1);
+}
+
+void Adsp2100SetIOHandlers(UINT16 (*read)(UINT32 addr), void (*write)(UINT32 addr, UINT16 data))
+{
+    adsp21xx_io_read = read;
+    adsp21xx_io_write = write;
+}
+
+void Adsp2100SetDmovlayCallback(void (*cb)(INT32 data))
+{
+    adsp21xx_dmovlay_cb = cb;
+}
+
 int Adsp2100Exit()
 {
+    adsp21xx_io_read = NULL;
+    adsp21xx_io_write = NULL;
+    adsp21xx_dmovlay_cb = NULL;
+
     adsp21xx_exit(pADSP);
     BurnFree(pADSP);
     delete pMemMap;
     pMemMap = NULL;
+    adsp21xx_prg_map = NULL;
+    adsp21xx_data_map = NULL;
 #if ENABLE_TRACE
     fclose(pTrace);
 #endif
@@ -139,6 +181,13 @@ void Adsp2100RunEnd()
 	adsp21xx_stop_execute(pADSP);
 }
 
+// advances the cycle counter without executing anything
+int Adsp2100Idle(int cycles)
+{
+	pADSP->total_cycles += cycles;
+	return cycles;
+}
+
 void Adsp2100Scan(INT32 nAction)
 {
 	adsp21xx_scan(pADSP, nAction);
@@ -167,6 +216,12 @@ void Adsp2100SetIRQCallback(int (*cb)(int))
 
 void Adsp2100SetIRQLine(int line, int state)
 {
+	if (line == ADSP2181_BDMA) {
+		// (an internal pulse: only latched)
+		if (state != CPU_IRQSTATUS_NONE) pADSP->bdma_latch = 1;
+		return;
+	}
+
 	switch (state) {
 		case CPU_IRQSTATUS_AUTO:
 		case CPU_IRQSTATUS_HOLD:
@@ -194,10 +249,10 @@ int Adsp2100MapMemory(unsigned char* pMemory, unsigned int nStart, unsigned int 
     for (int i = 0; i < maxPages; i++, page++) {
 
         if (nType & MAP_READ)
-            pMemMap->PrgMap[page] = pMemory + (PAGE_SIZE * i);
+            pMemMap->PrgMap[page] = pMemory + (PAGE_SIZE * 4 * i);
 
         if (nType & MAP_WRITE)
-            pMemMap->PrgMap[PAGE_WADD + page] = pMemory + (PAGE_SIZE * i);
+            pMemMap->PrgMap[PAGE_WADD + page] = pMemory + (PAGE_SIZE * 4 * i);
     }
     return 0;
 }
@@ -229,10 +284,10 @@ int Adsp2100MapData(unsigned char* pMemory, unsigned int nStart, unsigned int nE
     for (int i = 0; i < maxPages; i++, page++) {
 
         if (nType & MAP_READ)
-            pMemMap->DataMap[page] = pMemory + (PAGE_SIZE * i);
+            pMemMap->DataMap[page] = pMemory + (PAGE_SIZE * 2 * i);
 
         if (nType & MAP_WRITE)
-            pMemMap->DataMap[PAGE_WADD + page] = pMemory + (PAGE_SIZE * i);
+            pMemMap->DataMap[PAGE_WADD + page] = pMemory + (PAGE_SIZE * 2 * i);
     }
     return 0;
 }
@@ -297,14 +352,15 @@ int Adsp2100SetWriteDataWordHandler(int i, pAdsp2100WriteWordHandler pHandler)
 //                       MEMORY ACCESSORS
 // ============================================================================
 
+// adr is a word address: program pages hold 0x100 32-bit words, data pages 0x100 16-bit words
 template<typename T>
 inline T fast_read(uint8_t *ptr, unsigned adr) {
-    return *((T*)  ((uint8_t*) ptr + (adr & PAGE_MASK)));
+    return *((T*)  ((uint8_t*) ptr + (adr & PAGE_MASK) * sizeof(T)));
 }
 
 template<typename T>
 inline void fast_write(uint8_t *xptr, unsigned adr, T value) {
-    T *ptr = ((T*)  ((uint8_t*) xptr + (adr & PAGE_MASK)));
+    T *ptr = ((T*)  ((uint8_t*) xptr + (adr & PAGE_MASK) * sizeof(T)));
     *ptr = value;
 }
 
@@ -347,7 +403,7 @@ UINT32 adsp21xx_read_dword_32le(UINT32 address)
 
     UINT8 *pr = pMemMap->PrgMap[PFN(address)];
     if ((uintptr_t)pr >= ADSP_MAXHANDLER) {
-        value = BURN_ENDIAN_SWAP_INT32(fast_read<uint32_t>(pr, address));
+        value = fast_read<uint32_t>(pr, address);	// program memory holds native 32-bit words
     } else
         value = pMemMap->prgReadLong[(uintptr_t)pr](address);
 #if ENABLE_TRACE
@@ -369,7 +425,7 @@ void adsp21xx_write_dword_32le(UINT32 address, UINT32 data)
 
     UINT8 *pr = pMemMap->PrgMap[PAGE_WADD + PFN(address)];
     if ((uintptr_t)pr >= ADSP_MAXHANDLER) {
-        fast_write<uint32_t>(pr, address, BURN_ENDIAN_SWAP_INT32(data));
+        fast_write<uint32_t>(pr, address, data);
         return;
     }
     pMemMap->prgWriteLong[(uintptr_t)pr](address, data);
