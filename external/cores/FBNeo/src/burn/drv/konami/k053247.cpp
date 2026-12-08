@@ -21,6 +21,7 @@ static UINT32   K053246MaskExp;
 
 static INT32 K053247_dx;
 static INT32 K053247_dy;
+static INT32 K053247_visible_x, K053247_visible_y;
 static INT32 K053247_wraparound;
 
 static INT32 nBpp = 4;
@@ -78,6 +79,7 @@ void K053247Init(UINT8 *gfxrom, UINT8 *gfxromexp, INT32 gfxlen, void (*Callback)
 
 	K053247_dx = 0;
 	K053247_dy = 0;
+	K053247_visible_x = K053247_visible_y = 0;
 	K053247_wraparound = 1;
 
 	KonamiAllocateBitmaps();
@@ -129,6 +131,12 @@ void K053247SetSpriteOffset(INT32 offsx, INT32 offsy)
 {
 	K053247_dx = offsx;
 	K053247_dy = offsy;
+}
+
+void K053247SetVisibleOffset(INT32 offsx, INT32 offsy)
+{
+	K053247_visible_x = offsx;
+	K053247_visible_y = offsy;
 }
 
 void K053247WrapEnable(INT32 status)
@@ -435,10 +443,14 @@ void K053247SpritesRender()
 		// apply wrapping and global offsets
 		if (K053247_wraparound)
 		{
-			ox = ( ox - offx) & 0x3ff;
-			oy = (-oy - offy) & 0x3ff;
-			if (ox >= 0x300) ox -= 0x400;
-			if (oy >= 0x280) oy -= 0x400;
+			const bool opset_wrap = (K053247Flags & K053247_OPSET_WRAP) != 0;
+			const INT32 wrap_size = (opset_wrap && (BURN_ENDIAN_SWAP_INT16(K053247Regs[6]) & 0x40)) ? 0x200 : 0x400;
+			const INT32 x_limit = opset_wrap ? (wrap_size == 0x200 ? 0x1c0 : 0x280) : 0x300;
+			const INT32 y_limit = opset_wrap ? (wrap_size == 0x200 ? 0x180 : 0x200) : 0x280;
+			ox = (ox - offx) & (wrap_size - 1);
+			oy = (-oy - offy) & (wrap_size - 1);
+			if (ox >= x_limit) ox -= wrap_size;
+			if (oy >= y_limit) oy -= wrap_size;
 		}
 		else
 		{
@@ -446,7 +458,9 @@ void K053247SpritesRender()
 			oy = -oy - offy;
 		}
 
-		// apply global and display window offsets
+		// Apply the visible origin after wrapping and screen flips.
+		ox -= K053247_visible_x;
+		oy -= K053247_visible_y;
 
 		// move ox, oy from int to the 20.12 frac realm
 		ox <<= 12;

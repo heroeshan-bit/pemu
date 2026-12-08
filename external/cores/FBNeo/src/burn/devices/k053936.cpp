@@ -238,7 +238,8 @@ static inline void copy_roz32(INT32 chip, INT32 minx, INT32 maxx, INT32 miny, IN
 {
 	if (k053936_bitmap32 == NULL) return; // no high-color render target set
 
-	if (incxx == (1 << 16) && incxy == 0 && incyx == 0 && incyy == (1 << 16) && K053936Wrap[chip])
+	if (minx == 0 && maxx == nScreenWidth && miny == 0 && maxy == nScreenHeight &&
+		incxx == (1 << 16) && incxy == 0 && incyx == 0 && incyy == (1 << 16) && K053936Wrap[chip])
 	{
 		INT32 scrollx = startx >> 16;
 		INT32 scrolly = starty >> 16;
@@ -270,9 +271,11 @@ static inline void copy_roz32(INT32 chip, INT32 minx, INT32 maxx, INT32 miny, IN
 
 	INT32 wrap = K053936Wrap[chip];
 	
-	dst += maxx * miny; // right?
+	const INT32 row_advance = nScreenWidth - (maxx - minx);
+	dst += miny * nScreenWidth + minx;
+	pri += miny * nScreenWidth + minx;
 	
-	for (INT32 sy = miny; sy < maxy; sy++, startx+=incyx, starty+=incyy)
+	for (INT32 sy = miny; sy < maxy; sy++, startx+=incyx, starty+=incyy, dst+=row_advance, pri+=row_advance)
 	{
 		UINT32 cx = startx;
 		UINT32 cy = starty;
@@ -331,7 +334,8 @@ static inline void copy_roz16(INT32 chip, INT32 minx, INT32 maxx, INT32 miny, IN
 
 	BurnBitmapGetClipDims(1, &clip_minx, &clip_maxx, &clip_miny, &clip_maxy);
 
-	if (incxx == (1 << 16) && incxy == 0 && incyx == 0 && incyy == (1 << 16) && K053936Wrap[chip])
+	if (minx == 0 && maxx == nScreenWidth && miny == 0 && maxy == nScreenHeight &&
+		incxx == (1 << 16) && incxy == 0 && incyx == 0 && incyy == (1 << 16) && K053936Wrap[chip])
 	{
 		INT32 scrollx = startx >> 16;
 		INT32 scrolly = starty >> 16;
@@ -343,7 +347,7 @@ static inline void copy_roz16(INT32 chip, INT32 minx, INT32 maxx, INT32 miny, IN
 
 			for (INT32 sx = 0; sx < nScreenWidth; sx++) {
 				INT32 pxl = src[(scrollx+sx)%clip_maxx];
-				if ((pxl & transp_mask) == transp) continue;
+				if (transp_mask && (pxl & transp_mask) == transp) continue;
 
 				dst[sx] = pxl;
 				pri[sx] = priority;
@@ -362,9 +366,11 @@ static inline void copy_roz16(INT32 chip, INT32 minx, INT32 maxx, INT32 miny, IN
 
 	INT32 wrap = K053936Wrap[chip];
 	
-	dst += maxx * miny; // right?
+	const INT32 row_advance = nScreenWidth - (maxx - minx);
+	dst += miny * nScreenWidth + minx;
+	pri += miny * nScreenWidth + minx;
 
-	for (INT32 sy = miny; sy < maxy; sy++, startx+=incyx, starty+=incyy)
+	for (INT32 sy = miny; sy < maxy; sy++, startx+=incyx, starty+=incyy, dst+=row_advance, pri+=row_advance)
 	{
 		UINT32 cx = startx;
 		UINT32 cy = starty;
@@ -422,7 +428,7 @@ void K053936Draw(INT32 chip, UINT16 *ctrl, UINT16 *linectrl, INT32 flags)
 	INT32 transp = flags & 0xff;
 	INT32 priority = (flags >> 8) & 0xff;
 	INT32 transp_mask = (flags >> 16) & 0xff;
-	INT32 is_16bit_indexed = flags & (1 << 24);
+	INT32 is_16bit_indexed = flags & K053936_DRAW_16BIT;
 
 	if ((BURN_ENDIAN_SWAP_INT16(ctrl[0x07]) & 0x0040) && linectrl)
 	{
@@ -431,6 +437,7 @@ void K053936Draw(INT32 chip, UINT16 *ctrl, UINT16 *linectrl, INT32 flags)
 		int y, maxy;
 		
 		INT32 clip_minx = 0, clip_maxx = 0;
+		const INT32 legacy_clip_adjust = (flags & K053936_DRAW_CLIP) ? 0 : 1;
 
 		// Racin' Force will get to here if glfgreat_hack is enabled, and it ends
 		// up setting a maximum y value of '13', thus causing nothing to be drawn.
@@ -440,10 +447,10 @@ void K053936Draw(INT32 chip, UINT16 *ctrl, UINT16 *linectrl, INT32 flags)
 		// it's difficult to know what the output SHOULD be.  (hold W in Racin' Force
 		// to see the chip output)
 
-		if (((BURN_ENDIAN_SWAP_INT16(ctrl[0x07]) & 0x0002) && BURN_ENDIAN_SWAP_INT16(ctrl[0x09])) && (glfgreat_mode)) /* wrong, but fixes glfgreat */
+		if (((BURN_ENDIAN_SWAP_INT16(ctrl[0x07]) & 0x0002) && BURN_ENDIAN_SWAP_INT16(ctrl[0x09])) && ((flags & K053936_DRAW_CLIP) || glfgreat_mode))
 		{
 			clip_minx = BURN_ENDIAN_SWAP_INT16(ctrl[0x08]) + K053936Offset[chip][0] + 2;
-			clip_maxx = BURN_ENDIAN_SWAP_INT16(ctrl[0x09]) + K053936Offset[chip][0] + 2 - 1;
+			clip_maxx = BURN_ENDIAN_SWAP_INT16(ctrl[0x09]) + K053936Offset[chip][0] + 2 - legacy_clip_adjust;
 			if (clip_minx < 0)
 				clip_minx = 0;
 			if (clip_maxx >= nScreenWidth)
@@ -452,7 +459,7 @@ void K053936Draw(INT32 chip, UINT16 *ctrl, UINT16 *linectrl, INT32 flags)
 			y = BURN_ENDIAN_SWAP_INT16(ctrl[0x0a]) + K053936Offset[chip][1] - 2;
 			if (y < 0)
 				y = 0;
-			maxy = BURN_ENDIAN_SWAP_INT16(ctrl[0x0b]) + K053936Offset[chip][1] - 2 - 1;
+			maxy = BURN_ENDIAN_SWAP_INT16(ctrl[0x0b]) + K053936Offset[chip][1] - 2 - legacy_clip_adjust;
 			if (maxy >= nScreenHeight)
 				maxy = nScreenHeight;
 		}

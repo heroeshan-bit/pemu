@@ -12,6 +12,7 @@ UINT32 KonamiIC_K056832InUse = 0;
 UINT32 KonamiIC_GX_MixerInUse = 0;
 
 UINT32 *konami_bitmap32 = NULL;
+static INT32 konami_bitmap_capacity;
 UINT8  *konami_priority_bitmap = NULL;
 UINT32 *konami_palette32;
 
@@ -218,6 +219,13 @@ void KonamiAllocateBitmaps()
 {
 	INT32 width, height;
 	BurnDrvGetVisibleSize(&width, &height);
+
+	const INT32 pixels = width * height;
+	if (pixels > konami_bitmap_capacity) {
+		BurnFree(konami_bitmap32);
+		BurnFree(konami_priority_bitmap);
+		konami_bitmap_capacity = pixels;
+	}
 
 	if (konami_bitmap32 == NULL) {
 		konami_bitmap32 = (UINT32*)BurnMalloc(width * height * sizeof(INT32));

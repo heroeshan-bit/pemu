@@ -1714,6 +1714,62 @@ static INT32 k56_set_pen_split(const INT32 *threshold, const UINT8 *penmask)
 	return split_layers;
 }
 
+// The Korean graphics patch supplies spare glyphs for cells that share tiles
+// in the Japanese logo. Match the generated layout and substitute at draw time.
+static bool tby_logo_enabled;
+static UINT16 tby_logo_codes[K56_PAGE_COUNT * 2048];
+
+static bool tby_logo_has_marker()
+{
+	const UINT8 *marker = DrvGfxROMExp0 + 0x05fe * 0x40;
+	for (INT32 i = 0; i < 64; i++) {
+		if (marker[i] != ((3 * (i / 8) + 5 * (i % 8) + 7) % 32))
+			return false;
+	}
+	return true;
+}
+
+static UINT16 tby_logo_code(INT32 cell)
+{
+	return k56_vram[cell * 2 + 1] & 0x1fff;
+}
+
+static void tby_logo_update()
+{
+	static const struct {
+		INT32 row, col;
+		UINT16 from, to;
+	} tiles[] = {
+		{  0,   0, 0x0408, 0x05e1 }, {  5,  -8, 0x0417, 0x05e2 },
+		{  5,  -7, 0x0425, 0x05e3 }, {  4,  -2, 0x0428, 0x05e4 },
+		{  5,  -2, 0x0428, 0x05e5 }, {  7, -12, 0x043a, 0x05e6 },
+		{  5, -11, 0x043a, 0x05e7 },
+		{  0,  -5, 0x0400, 0x05e8 }, {  0,   1, 0x0400, 0x05e9 },
+		{  0,   2, 0x0400, 0x05ea }, {  1,  -3, 0x0400, 0x05eb },
+		{  7,  -5, 0x0400, 0x05ec }, { 10,  -8, 0x0400, 0x05ed },
+		{ 10,   9, 0x0400, 0x05ee }, { 11,  -3, 0x0400, 0x05ef },
+		{ 11,   3, 0x0400, 0x05f0 }, { 11,   4, 0x0400, 0x05f1 },
+	};
+
+	memset(tby_logo_codes, 0, sizeof(tby_logo_codes));
+	// Each display page has 64 columns and 32 rows. Exclude the line scroll page.
+	for (INT32 row = 0; row + 11 < K56_PAGE_COUNT * 32; row++) {
+		for (INT32 col = 12; col + 9 < 64; col++) {
+			const INT32 anchor = row * 64 + col;
+			if (tby_logo_code(anchor) != 0x0408 ||
+				tby_logo_code(anchor + 5 * 64 - 2) != 0x0428 ||
+				tby_logo_code(anchor + 5 * 64 - 8) != 0x0417)
+				continue;
+
+			for (const auto &tile : tiles) {
+				const INT32 cell = anchor + tile.row * 64 + tile.col;
+				if (tby_logo_code(cell) == tile.from)
+					tby_logo_codes[cell] = tile.to;
+			}
+		}
+	}
+}
+
 static UINT32 k56_get_tile_info(INT32 page, INT32 tile_index, INT32 *code)
 {
 	static const INT32 shiftmasks[4][4] = { { 6, 0x3f, 0, 0x00 }, { 4, 0x0f, 2, 0x30 }, { 2, 0x03, 2, 0x3c }, { 0, 0x00, 2, 0x3f } };
@@ -1733,6 +1789,10 @@ static UINT32 k56_get_tile_info(INT32 page, INT32 tile_index, INT32 *code)
 	const INT32 *sm = shiftmasks[fbits];
 	INT32 attr  = mem[0];
 	INT32 c     = mem[1];
+	if (tby_logo_enabled) {
+		const UINT16 replacement = tby_logo_codes[(page << 11) + tile_index];
+		if (replacement) c = (c & 0xe000) | replacement;
+	}
 
 	flip &= (attr >> sm[0]) & 3;
 	INT32 color = (attr & sm[1]) | ((attr >> sm[2]) & sm[3]);
@@ -4736,6 +4796,7 @@ static INT32 GxLoadRoms(const GxLoad *load, const UINT32 *regions, const UINT8 *
 static INT32 GxInit(const GxConfig *cfg, const GxLoad *load, const UINT32 *regions, const UINT8 *fill)
 {
 	gx_cfg = cfg;
+	tby_logo_enabled = false;
 
 	nGxType = cfg->type;
 	nTileBpp = cfg->tile_bpp;
@@ -5058,6 +5119,8 @@ static INT32 gx_screens_dip_check()
 
 static INT32 DrvDraw()
 {
+	if (tby_logo_enabled) tby_logo_update();
+
 	if (gx_dual)
 	{
 		// the board renders one monitor per frame, the video gets demuxed by a board on the jamma
@@ -7999,4 +8062,73 @@ struct BurnDriver BurnDrvRushhero = {
 	NULL, rushheroRomInfo, rushheroRomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	RushheroInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
 	768, 224, 8, 3
+};
+
+//========================
+// Add Korean Translation
+//========================
+
+// Twin Bee Yahhoo! (ver JAA, Korean Translation)
+
+static struct BurnRomInfo tbyahhookRomDesc[] = {
+	{ "424jaa02k.31b",  0x080000, 0xbc790cef, 1 | BRF_PRG | BRF_ESS }, //  0 68020 code
+	{ "424jaa04k.27b",  0x080000, 0xd553fd5c, 1 | BRF_PRG | BRF_ESS }, //  1
+	{ "424a06.9c",      0x020000, 0xa4760e14, 2 | BRF_PRG | BRF_ESS }, //  2 68000 code
+	{ "424a07.7c",      0x020000, 0xfa90d7e2, 2 | BRF_PRG | BRF_ESS }, //  3
+	{ "424a14k.17h",    0x200000, 0x95c666d0, 3 | BRF_GRA           }, //  4 tiles
+	{ "424a12k.13g",    0x080000, 0x4a7c489f, 3 | BRF_GRA           }, //  5
+	{ "424a11k.25g",    0x200000, 0x2f96de9f, 4 | BRF_GRA           }, //  6 sprites
+	{ "424a10k.28g",    0x200000, 0xe7bcd822, 4 | BRF_GRA           }, //  7
+	{ "424a09k.30g",    0x100000, 0xdcae531c, 4 | BRF_GRA           }, //  8
+	{ "424a17.9g",      0x200000, 0xe9dd9692, 5 | BRF_SND           }, //  9 k054539 samples
+	{ "424a18.7g",      0x200000, 0x0f0d9f3a, 5 | BRF_SND           }, // 10
+	{ "tbyahhoo.nv",    0x000080, 0x1e6fa2f8, 6 | BRF_OPT           }, // 11 default eeprom
+};
+
+STDROMPICKEXT(tbyahhook, tbyahhook, konamigx)
+STD_ROM_FN(tbyahhook)
+
+static INT32 TbyahhookInit()
+{
+	const INT32 result = TbyahhooInit();
+	if (result == 0) tby_logo_enabled = tby_logo_has_marker();
+	return result;
+}
+
+struct BurnDriver BurnDrvTbyahhook = {
+	"tbyahhook", "tbyahhoo", "konamigx", NULL, "2026",
+	"Twin Bee Yahhoo! (ver JAA, Korean Translation)\0", NULL, "Konami", "System GX",
+	L"Twin Bee Yahhoo! (ver JAA, Korean Translation)\0\uD2B8\uC708\uBE44 \uC58F\uD638! - \uC774\uC0C1\uD55C \uB098\uB77C\uC5D0\uC11C\uC758 \uB300\uC18C\uB3D9!! (ver JAA, \uD55C\uAD6D\uC5B4 \uBC88\uC5ED)\0", NULL, NULL, NULL,
+	BDF_GAME_WORKING | BDF_CLONE | BDF_HACK | BDF_HISCORE_SUPPORTED, 2, HARDWARE_KONAMI_68K_ONLY, GBF_VERSHOOT, 0,
+	NULL, tbyahhookRomInfo, tbyahhookRomName, NULL, NULL, NULL, NULL, KonamigxInputInfo, GokuparoDIPInfo,
+	TbyahhookInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
+	288, 224, 4, 3
+};
+
+// Daisu-Kiss (ver JAA, Korean Translation)
+
+static struct BurnRomInfo daiskisskRomDesc[] = {
+	{ "535jaa02k.31b",  0x080000, 0xa2c98c6c, 1 | BRF_PRG | BRF_ESS }, //  0 68020 code
+	{ "535jaa03k.27b",  0x080000, 0x2fb1d690, 1 | BRF_PRG | BRF_ESS }, //  1
+	{ "535a08.9c",      0x020000, 0x449416a7, 2 | BRF_PRG | BRF_ESS }, //  2 68000 code
+	{ "535a09.7c",      0x020000, 0x8ec57ab4, 2 | BRF_PRG | BRF_ESS }, //  3
+	{ "535a19k.17h",    0x200000, 0xaf6d2f5e, 3 | BRF_GRA           }, //  4 tiles
+	{ "535a18k.13g",    0x080000, 0x4f9b0da8, 3 | BRF_GRA           }, //  5
+	{ "535a17k.25g",    0x100000, 0xc96566c1, 4 | BRF_GRA           }, //  6 sprites
+	{ "535a13k.28g",    0x100000, 0x2f32198d, 4 | BRF_GRA           }, //  7
+	{ "535a11k.30g",    0x080000, 0x6d7a164f, 4 | BRF_GRA           }, //  8
+	{ "535a22.9g",      0x200000, 0x7ee59acb, 5 | BRF_SND           }, //  9 k054539 samples
+};
+
+STDROMPICKEXT(daiskissk, daiskissk, konamigx)
+STD_ROM_FN(daiskissk)
+
+struct BurnDriver BurnDrvDaiskissk = {
+	"daiskissk", "daiskiss", "konamigx", NULL, "2026",
+	"Daisu-Kiss (ver JAA, Korean Translation)\0", NULL, "Konami", "System GX",
+	L"Daisu-Kiss (ver JAA, Korean Translation)\0\uB2E4\uC774\uC2A4-\uD0A4\uC2A4 (ver JAA, \uD55C\uAD6D\uC5B4 \uBC88\uC5ED)\0", NULL, NULL, NULL,
+	BDF_GAME_WORKING | BDF_CLONE | BDF_HACK | BDF_HISCORE_SUPPORTED, 2, HARDWARE_KONAMI_68K_ONLY, GBF_MINIGAMES, 0,
+	NULL, daiskisskRomInfo, daiskisskRomName, NULL, NULL, NULL, NULL, KonamigxInputInfo, GokuparoDIPInfo,
+	DaiskissInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
+	288, 224, 4, 3
 };

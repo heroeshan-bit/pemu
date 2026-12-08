@@ -274,6 +274,8 @@ extern void (*K053247Callback)(INT32 *code, INT32 *color, INT32 *priority);
 void K053247Export(UINT8 **ram, UINT8 **gfx, void (**callback)(INT32 *, INT32 *, INT32 *), INT32 *dx, INT32 *dy);
 void K053247GfxDecode(UINT8 *src, UINT8 *dst, INT32 len); // 16x16
 void K053247SetSpriteOffset(INT32 offsx, INT32 offsy);
+#define K053247_OPSET_WRAP 4
+void K053247SetVisibleOffset(INT32 offsx, INT32 offsy);
 void K053247WrapEnable(INT32 status);
 
 void K053246_set_OBJCHA_line(INT32 state); // 1 assert, 0 clear
