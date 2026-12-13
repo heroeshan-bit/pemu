@@ -1717,7 +1717,6 @@ static struct BurnRomInfo neogeoRomDesc[] = {
 
 	{ "sm1.sm1",           0x20000, 0x94416d67, BRF_ESS | BRF_PRG | BRF_BIOS                        }, // 37 Z80 BIOS
 	{ "sfix.sfix",         0x20000, 0xc2ea0cfd, BRF_GRA | BRF_BIOS                                  }, // 38 Text layer tiles
-	{ "000-lo.lo",         0x20000, 0x5a86cff2, BRF_ESS | BRF_BIOS                                  }, // 39 Zoom table
 };
 
 STD_ROM_PICK(neogeo)
@@ -1765,7 +1764,6 @@ static struct BurnRomInfo nam1975korRomDesc[] = {
 
 	{ "sm1.sm1",           0x20000, 0x94416d67, BRF_ESS | BRF_PRG | BRF_BIOS                        }, // 37 Z80 BIOS
 	{ "sfixk.sfix",        0x20000, 0xfaa63b67, BRF_GRA | BRF_BIOS                                  }, // 38 Text layer tiles
-	{ "000-lo.lo",         0x20000, 0x5a86cff2, BRF_ESS | BRF_BIOS                                  }, // 39 Zoom table
 };
 
 STD_ROM_PICK(nam1975kor)
@@ -1813,7 +1811,6 @@ static struct BurnRomInfo neoMVSRomDesc[] = {
 
 	{ "sm1.sm1",           0x20000, 0x94416d67, BRF_ESS | BRF_PRG | BRF_BIOS                        }, // 37 Z80 BIOS
 	{ "sfix.sfix",         0x20000, 0xc2ea0cfd, BRF_GRA | BRF_BIOS                                  }, // 38 Text layer tiles
-	{ "000-lo.lo",         0x20000, 0x5a86cff2, BRF_ESS | BRF_BIOS                                  }, // 39 Zoom table
 };
 
 STD_ROM_PICK(neoMVS)
@@ -1862,7 +1859,6 @@ static struct BurnRomInfo neotrackballRomDesc[] = {
 //	{ "sm1.sm1",					0x20000, 0x94416d67, BRF_ESS | BRF_PRG | BRF_BIOS							}, // 37 Z80 BIOS
 	{ "",							0x00000, 0x00000000, 0														}, // 37 Z80 BIOS
 	{ "sfix.sfix",					0x20000, 0xc2ea0cfd, BRF_GRA | BRF_BIOS										}, // 38 Text layer tiles
-	{ "000-lo.lo",					0x20000, 0x5a86cff2, BRF_ESS | BRF_BIOS										}, // 39 Zoom table
 };
 
 static struct BurnRomInfo ms5pcbBIOSRomDesc[] = {
@@ -1906,7 +1902,6 @@ static struct BurnRomInfo ms5pcbBIOSRomDesc[] = {
 
 	{ "",                  0x00000, 0x00000000, 0                                                   }, // 37 Z80 BIOS
 	{ "sfix.sfix",         0x20000, 0xc2ea0cfd, BRF_GRA | BRF_BIOS                                  }, // 38 Text layer tiles
-	{ "000-lo.lo",         0x20000, 0x5a86cff2, BRF_ESS | BRF_BIOS                                  }, // 39 Zoom table
 };
 
 static struct BurnRomInfo svcpcbBIOSRomDesc[] = {
@@ -1950,7 +1945,6 @@ static struct BurnRomInfo svcpcbBIOSRomDesc[] = {
 
 	{ "",                  0x00000, 0x00000000, 0                                                   }, // 37 Z80 BIOS
 	{ "sfix.sfix",         0x20000, 0xc2ea0cfd, BRF_GRA | BRF_BIOS                                  }, // 38 Text layer tiles
-	{ "000-lo.lo",         0x20000, 0x5a86cff2, BRF_ESS | BRF_BIOS                                  }, // 39 Zoom table
 };
 
 static struct BurnRomInfo kf2k3pcbBIOSRomDesc[] = {
@@ -1994,7 +1988,6 @@ static struct BurnRomInfo kf2k3pcbBIOSRomDesc[] = {
 
 	{ "",                  0x00000, 0x00000000, 0                                                   }, // 37 Z80 BIOS
 	{ "sfix.sfix",         0x20000, 0xc2ea0cfd, BRF_GRA | BRF_BIOS                                  }, // 38 Text layer tiles
-	{ "000-lo.lo",         0x20000, 0x5a86cff2, BRF_ESS | BRF_BIOS                                  }, // 39 Zoom table
 };
 
 struct BurnDriver BurnDrvNeoGeo = {
@@ -2078,15 +2071,13 @@ static struct BurnRomInfo neocdzRomDesc[] = {
 	{ "neocd_sz.rom",         0x080000, 0x42f6b6c4, BRF_ESS | BRF_PRG | BRF_BIOS | BRF_OPT }, // by SMKDan!
 	{ "uni-bioscd33.rom",     0x080000, 0xff3abc59, BRF_ESS | BRF_PRG | BRF_BIOS | BRF_OPT }, // by razoola!
 	{ "uni-bioscd32.rom",     0x080000, 0x0ffb3127, BRF_ESS | BRF_PRG | BRF_BIOS | BRF_OPT }, // also by razoola!
-	{ "",                     0x000000, 0x00000000, 0                                      }, // spacer woman, she just wants to love you
-	{ "000-lo.lo",            0x020000, 0x5a86cff2, BRF_ESS | BRF_PRG | BRF_BIOS           },
 };
 
 STD_ROM_PICK(neocdz)
 STD_ROM_FN(neocdz)
 
 struct BurnDriver BurnDrvNeocdz = {
-	"neocdz", NULL, "neogeo", NULL, "1996",
+	"neocdz", NULL, NULL, NULL, "1996",
 	"Neo Geo CDZ system\0", "System - media selected seperately", "SNK", "Neo Geo CDZ",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_BOARDROM, 2, HARDWARE_SNK_NEOCD, GBF_MISC, 0,

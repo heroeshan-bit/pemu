@@ -42,7 +42,7 @@ static UINT8 *Drv68KRAM;
 static UINT8 *DrvLanRAM;		// type 1: 056230?
 static UINT8 *DrvPsacShow;		// vsnetscr: psac2 tilemap the k053936 draws from (GXF_PSACHOLD)
 static UINT8 *DrvPsacPrev;		// vsnetscr: psac2 tilemap as it was at the previous vblank
-static INT32 psac_still;			// vsnetscr: vblanks the psac2 tilemap hasn't changed for
+static INT32 psac_still;			// vsnetscr: vblanks since the psac2 tilemap was last largely rewritten
 static UINT8 *DrvPsacRAM;		// type 1: PSAC tilemap  (ec0000-edffff)
 static UINT8 *DrvPsac4Ctrl;		// type 1: 056540 regs   (e20000-e2000f)
 static UINT8 *DrvPsac4LRAM;		// type 1: 056540 lines  (f80000-f80fff)
@@ -90,7 +90,7 @@ static INT32 spritebank_enable = 0;
 #define GXF_NOSOUND		0x1000	// no 68000 / k054539 sound board (sexy parodius bootleg)
 #define GXF_NOBIOS		0x2000	// no bios rom on the pcb (sexy parodius bootleg)
 #define GXF_SPRDELAY	0x4000	// each monitor shows the sprite list from its previous picture (rushing heroes, vs net soccer, run and gun 2, crazy cross)
-#define GXF_PSACHOLD	0x8000	// type 4: psac2 shows the tilemap as it was the last time it held still (vs net soccer)
+#define GXF_PSACHOLD	0x8000	// type 4: psac2 keeps showing the old tilemap while the game rewrites all of it (vs net soccer)
 #define GXF_SCREENDIP	0x10000	// "number of screens" dip at 1: only the left monitor gets shown (resizes the output)
 #define GXF_OBJDMA		0x20000	// sprites come from the 053246 dma buffer, kept while dma is off (crazy cross)
 #define GXF_SOCCERSS    0x40000 // soccerss, boost voice
@@ -466,7 +466,7 @@ STDDIPINFO(Konamigx4p)
 static struct BurnDIPInfo Type3DIPList[]=
 {
 	DIP_OFFSET(0x27)
-	{0x00, 0xff, 0xff, 0xf6, NULL					},
+	{0x00, 0xff, 0xff, 0xfe, NULL					},
 	{0x01, 0xff, 0xff, 0xff, NULL					},
 
 	{0   , 0xfe, 0   ,    2, "Sound Output"			},
@@ -1372,7 +1372,6 @@ static INT32 gx_w, gx_h;				// size of one screen
 static INT32 gx_dual;					// type 3/4: two monitors, side by side in the output
 static INT32 gx_one_screen;				// type 3/4: "number of screens" dip at 1, the output is just the left monitor
 static INT32 gx_full_w;					// type 3/4: width of the output with both monitors
-static INT32 gx_aspect_x, gx_aspect_y;	// type 3/4: aspect of the output with both monitors
 static UINT32 *gx_screens[2];			// type 3/4: left (main) and right (sub) monitor
 static UINT32 *gx_dual_out;				// type 3/4: both monitors
 static INT32 gx_cur_frame;				// type 3/4: monitor the board outputs this frame (1 = left)
@@ -3151,11 +3150,10 @@ static void gx_mixer()
 static void gx_video_init()
 {
 	gx_dual = (nGxType >= 3) ? 1 : 0;
-	gx_w = nScreenWidth / (gx_dual ? 2 : 1);
+	gx_w = nScreenWidth;
 	gx_h = nScreenHeight;
-	gx_full_w = nScreenWidth;
-	gx_one_screen = 0;
-	BurnDrvGetAspect(&gx_aspect_x, &gx_aspect_y);
+	gx_full_w = nScreenWidth * (gx_dual ? 2 : 1);
+	gx_one_screen = 1;
 
 	gx_minx = gx_cfg->ccu_x;
 	gx_miny = gx_cfg->ccu_y;
@@ -3169,7 +3167,7 @@ static void gx_video_init()
 	if (gx_dual) memset (gx_screens[1], 0, gx_w * gx_h * sizeof(UINT32));
 	memset (gx_screens[0], 0, gx_w * gx_h * sizeof(UINT32));
 	gx_bitmap = gx_screens[0];
-	gx_dual_out = gx_dual ? (UINT32*)BurnMalloc(nScreenWidth * nScreenHeight * sizeof(UINT32)) : NULL;
+	gx_dual_out = gx_dual ? (UINT32*)BurnMalloc(gx_full_w * gx_h * sizeof(UINT32)) : NULL;
 	gx_pens     = (UINT32*)BurnMalloc(0x2000 * sizeof(UINT32));
 	gx_objzbuf  = (UINT8*)BurnMalloc(gx_w * gx_h);
 	gx_shdzbuf  = (UINT8*)BurnMalloc(gx_w * gx_h * 2);
@@ -3492,7 +3490,7 @@ static void type4_prot_w(INT32 offset, UINT32 data) // cc0000-cc0007, 32-bit (mi
 				UINT32 src = 0xc09ff0, dst = 0xd20000;
 				if (last_prot_param == 0x0062) { src = 0xc19ff0; dst = 0xd21000; }
 				for (INT32 spr = 0; spr < 256; spr++, src -= 0x10, dst += 0x10) {
-					for (INT32 i = 0; i <= 0x10; i += 4) SekWriteLong(dst + i, SekReadLong(src + i));
+					for (INT32 i = 0; i < 0x10; i += 4) SekWriteLong(dst + i, SekReadLong(src + i));
 				}
 				static const INT32 o[4] = { 0, 1, 4, 5 };
 				for (INT32 i = 0; i < 4; i++) {
@@ -4482,7 +4480,25 @@ static void type1_terrain_draw(INT32 priority) // called by the gx mixer for eac
 	}
 }
 
-static INT32 gx_screens_dip_check();
+static INT32 gx_screens_dip_check()
+{
+	// "number of screens" dip: 1 = shrink the output to one monitor, 2 = both side by side (ref. d_segas32.cpp)
+	if (~gx_cfg->flags & GXF_SCREENDIP) return 0;
+
+	INT32 one = (DrvDips[0] & 0x08) ? 1 : 0;
+	if (one == gx_one_screen) return 0;
+
+	gx_one_screen = one;
+	nScreenWidth = one ? gx_w : gx_full_w;
+	BurnDrvSetVisibleSize(nScreenWidth, gx_h);
+	if (one) {
+		BurnDrvSetAspect(4, 3);
+	} else {
+		BurnDrvSetAspect(8, 3);
+	}
+
+	return 1; // don't draw this time around
+}
 
 static INT32 DrvDoReset()
 {
@@ -5096,27 +5112,6 @@ static void gx_copy_to_burndraw()
 	}
 }
 
-static INT32 gx_screens_dip_check()
-{
-	// "number of screens" dip: 1 = shrink the output to one monitor, 2 = both side by side (ref. d_segas32.cpp)
-	if (~gx_cfg->flags & GXF_SCREENDIP) return 0;
-
-	INT32 one = (DrvDips[0] & 0x08) ? 1 : 0;
-	if (one == gx_one_screen) return 0;
-
-	gx_one_screen = one;
-	nScreenWidth = one ? gx_w : gx_full_w;
-	BurnDrvSetVisibleSize(nScreenWidth, gx_h);
-	if (one) {
-		BurnDrvSetAspect(4, 3);
-	} else {
-		BurnDrvSetAspect(gx_aspect_x, gx_aspect_y);
-	}
-	ReinitialiseVideo(); // re-inits video subsystem (pBurnDraw)
-
-	return 1; // don't draw this time around
-}
-
 static INT32 DrvDraw()
 {
 	if (tby_logo_enabled) tby_logo_update();
@@ -5147,8 +5142,6 @@ static INT32 DrvDraw()
 			}
 		}
 	}
-
-	if (gx_screens_dip_check()) return 0; // output size changed
 
 	gx_copy_to_burndraw();
 
@@ -5338,14 +5331,27 @@ static INT32 DrvFrame()
 
 			if (gx_cfg->flags & GXF_PSACHOLD) {
 				// workaround: when the goal cam (sub monitor) switches on, the game rebuilds the whole psac2
-				// tilemap one block per frame (ground fill first, then the pitch, ending identical to what was
-				// there), which blanks the main monitor's pitch for ~12 frames.  the real board must keep the
-				// two apart somehow, here the layer shows the map once it has held still for 4 frames (the
-				// rebuild writes every other frame).
+				// tilemap one block per frame (ground fill first, then the pitch, thousands of tiles a step,
+				// ending identical to what was there), which blanks the main monitor's pitch for ~12 frames.
+				// the real board must keep the two apart somehow: here a large rewrite (1024+ tiles in a
+				// frame) holds the old map on screen until 4 frames pass without another one (the rebuild
+				// writes every other frame).  small updates, like the intro's bouncing ball (10-20 tiles a
+				// frame), go straight through.
+				INT32 changed = 0;
 				if (memcmp(DrvPsacPrev, DrvPsacRAM, 0x8000)) {
+					UINT16 *prev = (UINT16*)DrvPsacPrev, *ram = (UINT16*)DrvPsacRAM;
+					for (INT32 t = 0; t < 0x4000; t++) changed += (prev[t] != ram[t]);
 					memcpy(DrvPsacPrev, DrvPsacRAM, 0x8000);
+				}
+
+				INT32 released = 0;
+				if (changed >= 0x400) {
 					psac_still = 0;
-				} else if (psac_still < 4 && ++psac_still == 4) {
+				} else if (psac_still < 4) {
+					released = (++psac_still == 4);
+				}
+
+				if (psac_still >= 4 && (changed || released)) {
 					memcpy(DrvPsacShow, DrvPsacPrev, 0x8000);
 				}
 			}
@@ -7273,7 +7279,7 @@ struct BurnDriver BurnDrvSoccerss = {
 	BDF_GAME_WORKING | BDF_HISCORE_SUPPORTED, 4, HARDWARE_KONAMI_68K_ONLY, GBF_SPORTSFOOTBALL, 0,
 	NULL, soccerssRomInfo, soccerssRomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	SoccerssInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
-	1152, 224, 8, 3
+	576, 224, 4, 3
 };
 
 // Soccer Superstars (ver UAC)
@@ -7338,7 +7344,7 @@ struct BurnDriver BurnDrvSoccerssu = {
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_KONAMI_68K_ONLY, GBF_SPORTSFOOTBALL, 0,
 	NULL, soccerssuRomInfo, soccerssuRomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	SoccerssuInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
-	1152, 224, 8, 3
+	576, 224, 4, 3
 };
 
 // Soccer Superstars (ver JAC)
@@ -7403,7 +7409,7 @@ struct BurnDriver BurnDrvSoccerssj = {
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_KONAMI_68K_ONLY, GBF_SPORTSFOOTBALL, 0,
 	NULL, soccerssjRomInfo, soccerssjRomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	SoccerssjInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
-	1152, 224, 8, 3
+	576, 224, 4, 3
 };
 
 // Soccer Superstars (ver JAA)
@@ -7468,7 +7474,7 @@ struct BurnDriver BurnDrvSoccerssja = {
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_KONAMI_68K_ONLY, GBF_SPORTSFOOTBALL, 0,
 	NULL, soccerssjaRomInfo, soccerssjaRomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	SoccerssjaInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
-	1152, 224, 8, 3
+	576, 224, 4, 3
 };
 
 // Soccer Superstars (ver AAA)
@@ -7533,7 +7539,7 @@ struct BurnDriver BurnDrvSoccerssa = {
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_KONAMI_68K_ONLY, GBF_SPORTSFOOTBALL, 0,
 	NULL, soccerssaRomInfo, soccerssaRomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	SoccerssaInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
-	1152, 224, 8, 3
+	576, 224, 4, 3
 };
 
 // Versus Net Soccer (ver EAD)
@@ -7594,7 +7600,7 @@ struct BurnDriver BurnDrvVsnetscr = {
 	BDF_GAME_WORKING | BDF_HISCORE_SUPPORTED, 4, HARDWARE_KONAMI_68K_ONLY, GBF_SPORTSFOOTBALL, 0,
 	NULL, vsnetscrRomInfo, vsnetscrRomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	VsnetscrInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
-	1152, 224, 8, 3
+	576, 224, 4, 3
 };
 
 // Versus Net Soccer (ver EAB)
@@ -7655,7 +7661,7 @@ struct BurnDriver BurnDrvVsnetscreb = {
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_KONAMI_68K_ONLY, GBF_SPORTSFOOTBALL, 0,
 	NULL, vsnetscrebRomInfo, vsnetscrebRomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	VsnetscrebInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
-	1152, 224, 8, 3
+	576, 224, 4, 3
 };
 
 // Versus Net Soccer (ver UAB)
@@ -7716,7 +7722,7 @@ struct BurnDriver BurnDrvVsnetscru = {
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_KONAMI_68K_ONLY, GBF_SPORTSFOOTBALL, 0,
 	NULL, vsnetscruRomInfo, vsnetscruRomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	VsnetscruInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
-	1152, 224, 8, 3
+	576, 224, 4, 3
 };
 
 // Versus Net Soccer (ver AAA)
@@ -7777,7 +7783,7 @@ struct BurnDriver BurnDrvVsnetscra = {
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_KONAMI_68K_ONLY, GBF_SPORTSFOOTBALL, 0,
 	NULL, vsnetscraRomInfo, vsnetscraRomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	VsnetscraInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
-	1152, 224, 8, 3
+	576, 224, 4, 3
 };
 
 // Versus Net Soccer (ver JAB)
@@ -7838,7 +7844,7 @@ struct BurnDriver BurnDrvVsnetscrj = {
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_KONAMI_68K_ONLY, GBF_SPORTSFOOTBALL, 0,
 	NULL, vsnetscrjRomInfo, vsnetscrjRomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	VsnetscrjInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
-	1152, 224, 8, 3
+	576, 224, 4, 3
 };
 
 // Run and Gun 2 (ver UAA)
@@ -7913,7 +7919,7 @@ struct BurnDriver BurnDrvRungun2 = {
 	BDF_GAME_WORKING | BDF_HISCORE_SUPPORTED, 4, HARDWARE_KONAMI_68K_ONLY, GBF_SPORTSMISC, 0,
 	NULL, rungun2RomInfo, rungun2RomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	Rungun2Init, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
-	768, 224, 8, 3
+	384, 224, 4, 3
 };
 
 // Slam Dunk 2 (ver JAA)
@@ -7988,7 +7994,7 @@ struct BurnDriver BurnDrvSlamdnk2 = {
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HISCORE_SUPPORTED, 4, HARDWARE_KONAMI_68K_ONLY, GBF_SPORTSMISC, 0,
 	NULL, slamdnk2RomInfo, slamdnk2RomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	Slamdnk2Init, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
-	768, 224, 8, 3
+	384, 224, 4, 3
 };
 
 // Rushing Heroes (ver UAB)
@@ -8061,7 +8067,7 @@ struct BurnDriver BurnDrvRushhero = {
 	BDF_GAME_WORKING | BDF_HISCORE_SUPPORTED, 4, HARDWARE_KONAMI_68K_ONLY, GBF_SPORTSFOOTBALL, 0,
 	NULL, rushheroRomInfo, rushheroRomName, NULL, NULL, NULL, NULL, Konamigx4pInputInfo, Type3DIPInfo,
 	RushheroInit, DrvExit, DrvFrame, DrvDraw, DrvScan, &DrvRecalc, 0x2000,
-	768, 224, 8, 3
+	384, 224, 4, 3
 };
 
 //========================

@@ -55,6 +55,7 @@ list(REMOVE_ITEM SRC_BURNER
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/burner/zipfn.cpp
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/burner/luaengine.cpp
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/burner/luasav.cpp
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/burner/luagd.cpp
 )
 
 ##############
@@ -184,6 +185,8 @@ set(CPU_DIRS
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/sharc
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/tms32025
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/z8000
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/mn10200
+        ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/tms32031
 )
 file(GLOB_RECURSE SRC_CPU
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/*.cpp
