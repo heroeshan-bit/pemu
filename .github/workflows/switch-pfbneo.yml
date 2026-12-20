@@ -1,6 +1,8 @@
 name: switch-pfbneo
 
 on:
+  push:
+    branches: [ fbneo-kr-20261220 ]
   workflow_dispatch:
 
 jobs:
