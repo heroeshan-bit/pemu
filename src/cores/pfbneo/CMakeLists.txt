@@ -93,6 +93,7 @@ if (NOT OPTION_LIGHT)
             ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/burn/drv/sms
             ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/burn/drv/msx
             ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/burn/drv/spectrum
+            ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/burn/drv/psx
     )
 endif ()
 
@@ -192,6 +193,8 @@ file(GLOB_RECURSE SRC_CPU
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/*.cpp
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/m68k/m68kcpu.c
 )
+# dynamic recompiler framework (FBNeo 2026-12-20): not built, interpreter only
+list(FILTER SRC_CPU EXCLUDE REGEX "/cpu/drc/")
 list(REMOVE_ITEM SRC_CPU
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/c68000_intf.cpp
         ${CMAKE_SOURCE_DIR}/external/cores/FBNeo/src/cpu/tms34010_intf.cpp
